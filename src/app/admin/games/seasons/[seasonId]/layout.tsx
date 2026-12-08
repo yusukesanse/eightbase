@@ -24,7 +24,8 @@ export default function SeasonDetailLayout({
       .catch(() => {});
   }, [seasonId]);
 
-  // 種目でタブを出し分ける。ランキング/返金/監査は全ゲーム共通（CSのみ種目別ルート）。
+  // 種目でタブを出し分ける。返金/監査は全ゲーム共通（CSのみ種目別ルート）。
+  // ダーツ/ビリヤード/ポーカーの「履歴」は通算ランキング＋開催日ごとの記録（URL は /ranking のまま）。麻雀は「ランキング」。
   const isDarts = season?.gameCategory === "darts";
   const isBilliards = season?.gameCategory === "billiards";
   const isPoker = season?.gameCategory === "poker";
@@ -32,7 +33,7 @@ export default function SeasonDetailLayout({
     ? [
         { href: `/admin/games/seasons/${seasonId}`, label: "概要", exact: true },
         { href: `/admin/games/seasons/${seasonId}/schedule`, label: "日程" },
-        { href: `/admin/games/seasons/${seasonId}/ranking`, label: "ランキング" },
+        { href: `/admin/games/seasons/${seasonId}/ranking`, label: "履歴" },
         { href: `/admin/games/seasons/${seasonId}/poker-cs`, label: "CS" },
         { href: `/admin/games/seasons/${seasonId}/refunds`, label: "参加費・返金" },
         { href: `/admin/games/seasons/${seasonId}/audit`, label: "監査ログ" },
@@ -41,7 +42,7 @@ export default function SeasonDetailLayout({
     ? [
         { href: `/admin/games/seasons/${seasonId}`, label: "概要", exact: true },
         { href: `/admin/games/seasons/${seasonId}/schedule`, label: "日程" },
-        { href: `/admin/games/seasons/${seasonId}/ranking`, label: "ランキング" },
+        { href: `/admin/games/seasons/${seasonId}/ranking`, label: "履歴" },
         { href: `/admin/games/seasons/${seasonId}/darts-cs`, label: "CS" },
         { href: `/admin/games/seasons/${seasonId}/refunds`, label: "参加費・返金" },
         { href: `/admin/games/seasons/${seasonId}/audit`, label: "監査ログ" },
@@ -50,7 +51,7 @@ export default function SeasonDetailLayout({
     ? [
         { href: `/admin/games/seasons/${seasonId}`, label: "概要", exact: true },
         { href: `/admin/games/seasons/${seasonId}/schedule`, label: "日程" },
-        { href: `/admin/games/seasons/${seasonId}/ranking`, label: "ランキング" },
+        { href: `/admin/games/seasons/${seasonId}/ranking`, label: "履歴" },
         { href: `/admin/games/seasons/${seasonId}/billiards-cs`, label: "CS" },
         { href: `/admin/games/seasons/${seasonId}/refunds`, label: "参加費・返金" },
         { href: `/admin/games/seasons/${seasonId}/audit`, label: "監査ログ" },

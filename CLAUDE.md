@@ -370,6 +370,29 @@ UI は管理 → シーズン → 日程タブ（`GameScheduleCalendar`）の参
 - 回帰テスト: `__tests__/unit/api/adminMahjongTableCreate.test.ts` /
   `__tests__/unit/lib/mahjongDeriveRanks.test.ts`（2026-08-01 の実データで再現）。
 
+### 管理画面の履歴タブ（3種目の過去の点数修正・2026-12-08）
+管理 → シーズン（ダーツ／ビリヤード／ポーカー）の「ランキング」タブを「履歴」にした（URL は `/ranking` のまま。麻雀は「ランキング」のまま）。
+上が通算ランキング（`GameRankingPanel`）、下が終了した開催日ごとの対戦の記録（`GameHistoryPanel`）。**管理者が1試合ごとに点数を直せる。**
+- 処理の本体は `src/lib/adminGameHistory.ts` の1か所。API は `GET/PATCH /api/admin/games/history`。**種目別にコピーしない**
+  （種目の差は「修正の当て方と検証 `apply{Darts,Billiards,Poker}Edit`」と「計算関数の呼び分け」だけ）。
+- ⚠️ **直す場所は2か所**: ①当日の記録 `{game}DayState/{seasonId}_{eventDate}`（元データ）②その日の**全員ぶん**の
+  `scores/{game}-{seasonId}-{eventDate}-{lineUserId}`（通算ランキングと利用者アプリの当日成績の素）。
+  片方だけ書くと「記録と合計が合わない」になる。1人だけ書き換えない（ダーツの pt と各種目の当日順位は、他の人の値で変わる）。
+- ⚠️ **scores は当日と同じ純関数で作る**（`computeDartsDayScores` / `computeBilliardsDayScores` / `computePokerDayScores`）。**再実装しない。**
+  書くフィールドも各 `finish*Day` / `confirmPokerGame` と同じ。`createdAt` は書かず `merge` で保ち、`recordedBy` は `admin:<メール>`、`updatedAt` を足す。
+  回帰テストが「直した後の scores ＝ 同じ dayState に本日終了をかけた scores」を3種目で固定している。採点や scores の形を変えたらここも同じになる。
+- **終了した日（`finishedAt` あり）だけ**直せる。終了前は 409（当日の画面でGM・ディーラーが直す。両方から書くと食い違う）。
+- 直せるのは**値だけ**: ダーツ＝各種目の人（クリケットはチーム）の値か棄権／ビリヤード＝勝者・敗者の入れ替えと敗者の玉数（0〜7）／
+  ポーカー＝確定済み試合の各人のチップ（上限は当日と同じ＝初期チップ×その試合でチップを入れた人数）。
+  試合の追加・削除、人やチームの増減はしない（キーの有無は `Object.hasOwn` で見る）。ダーツの値の検証は当日の申告と共用（`isValidDartsReportValue`）。
+- アクティブシーズンに限らない（過去シーズンも直せるよう、渡された `seasonId` を使う）。`games` コレクションは触らない（終了時に作成済みで、変える値が無い）。
+- 監査ログ `score.adminEdited`（実行者・どの試合か・直す前後の値・人ごとの合計の前後。「前」は保存済みの値）。値が変わらない保存は何も書かない。
+- 読み取り: 一覧は dayState の `seasonId` 等値1クエリ、詳細は dayState 1件＋scores の `gameId` 等値1クエリ。scores のシーズン全件スキャンを足さない。
+- ⚠️ **旧 `/api/admin/scoreboard/scores`（POST/PUT）は使わない。** 呼び出し元ゼロの旧仕様で、`.add()` の自動IDで書くため決定的IDの scores と**二重計上**になり、
+  dayState も直さないので記録と合計が食い違う。
+- CS の結果には影響しない（CS は別の記録）。直した結果で通算順位が動いても、作成済みCSの優先枠（作成時に固定）は作り直されない。
+- 回帰テスト: `__tests__/unit/lib/adminGameHistory.test.ts` / `__tests__/unit/api/adminGamesHistoryRoute.test.ts` / `__tests__/unit/components/gameHistoryPanel.test.tsx`。
+
 ### ルール・約款
 - `Season.rulesMarkdown` / `Season.termsMarkdown`（Markdown）。シーズンは種目別なので「種目ごと × シーズンごと」になる。
 - 管理画面のシーズン編集で入力（`TermsEditor` を再利用）。利用者は「ルール/約款」タブで**閲覧のみ**（同意フローなし）。取得は `GET /api/games/rules?gameCategory=`（ログイン必須）。
