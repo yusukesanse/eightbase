@@ -32,6 +32,7 @@ export type AuditEventType =
   | "cs.generated" // CS予選の自動生成（確定日到来・システム）
   | "cs.matchEdited" // CS試合結果の管理者修正
   | "cs.reset" // CSブラケットの管理者リセット
+  | "score.adminEdited" // 管理者が終了した開催日の1試合の点数を直した（ダーツ/ビリヤード/ポーカーの履歴タブ。前後の値は meta）
   | "table.completed" // 卓の集計確定（利用者申告が揃った）
   | "table.adminCreated" // 管理者が卓を新規作成（紙で付けた結果の後入力など）
   | "table.adminForceConfirmed" // 管理者が合計100,000点不一致のまま卓を確定（2026-09-07・合計点は meta.total に残す）

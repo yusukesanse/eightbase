@@ -22,6 +22,7 @@ export const AUDIT_EVENT_LABEL: Record<string, AuditEventLabel> = {
   "cs.generated": { text: "CS 自動生成", color: "#1172a5", desc: "締切日の到来でトーナメント表を自動生成" },
   "cs.matchEdited": { text: "CS 結果を修正", color: "#a1502c", desc: "管理者がCSの試合結果を手動修正" },
   "cs.reset": { text: "CS リセット", color: "#c0563c", desc: "管理者がCSブラケットをリセット" },
+  "score.adminEdited": { text: "過去の点数を修正", color: "#a1502c", desc: "管理者が終了した開催日の1試合の点数を直し、その日の全員の合計を計算し直した" },
   "table.completed": { text: "卓・試合を確定", color: "#40434a", desc: "申告が揃い集計を確定" },
   "table.adminCreated": { text: "卓を手入力で追加", color: "#1172a5", desc: "管理者が卓を新規作成（紙で付けた結果の後入力など）" },
   "day.advanced": { text: "次へ進行", color: "#1172a5", desc: "抜け番などで次の半荘/回へ進行" },

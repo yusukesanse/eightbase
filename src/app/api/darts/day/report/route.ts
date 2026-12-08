@@ -3,7 +3,7 @@ import { requireGameUser } from "@/lib/auth";
 import { getActiveSeason } from "@/lib/mahjong";
 import { isDayGm } from "@/lib/dayGameMaster";
 import { reportDartsScore } from "@/lib/dartsDay";
-import { isValidDartsDate } from "@/lib/dartsEntryValidation";
+import { isValidDartsDate, isValidDartsReportValue } from "@/lib/dartsEntryValidation";
 import { DARTS_EVENT_ORDER, type DartsEventKind } from "@/types/darts";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "kind が不正です" }, { status: 400 });
   }
   // value: 棄権は null。それ以外は 0 以上の整数（ゼロワン残り点／CU合計点／クリケット最終ポイント）。
-  if (value !== null && (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 1_000_000)) {
+  if (!isValidDartsReportValue(value)) {
     return NextResponse.json({ error: "value が不正です" }, { status: 400 });
   }
   if (targetUserId !== undefined && typeof targetUserId !== "string") {
@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
       eventDate,
       userId,
       kind as DartsEventKind,
-      value as number | null,
+      value,
       { isGm, targetUserId: targetUserId as string | undefined }
     );
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });

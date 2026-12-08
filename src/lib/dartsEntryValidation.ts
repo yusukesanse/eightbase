@@ -48,6 +48,15 @@ export function isSafeTeamId(value: unknown): value is string {
   );
 }
 
+/**
+ * ダーツの申告値として正しいか。棄権は null、それ以外は 0〜1,000,000 の整数
+ * （ゼロワン残り点／カウントアップ合計点／クリケット最終ポイント）。
+ * 当日の申告（/api/darts/day/report）と、管理画面の履歴の修正（adminGameHistory）で共用する。
+ */
+export function isValidDartsReportValue(value: unknown): value is number | null {
+  return value === null || (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 1_000_000);
+}
+
 /** ダーツ エントリーIDの決定的フォーマット。 */
 export function buildDartsEntryId(seasonId: string, eventDate: string, lineUserId: string): string {
   return `${seasonId}_${eventDate}_${lineUserId}`;
