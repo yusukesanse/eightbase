@@ -136,6 +136,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
   const [loading, setLoading] = useState(true);
   const [inputMatch, setInputMatch] = useState<PubCsMatch | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
+  // 麻雀の「来ていた」申請: 持ち点のシートに確認の段が無いので、送る前にここで確認する
+  const [redoConfirm, setRedoConfirm] = useState<{ matchId: string; body: ReportBody } | null>(null);
   const [busy, setBusy] = useState(false);
   // null = 自動選択。利用者が切り替えたら自動更新後もその選択を保つ（CSが変わる・組み直されて見つからなければ自動へ戻す）。
   const [pickedRound, setPickedRound] = useState<{ csEventId: string; label: string } | null>(null);
@@ -329,7 +331,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
           {rounds.some((r) => r.matches.some((m) => m.redoRequest)) && (
             <section aria-label="欠席の申請" className="flex flex-col gap-2">
               {rounds.flatMap((r) => r.matches).filter((m) => m.redoRequest).map((m) => (
-                <RedoNotice key={m.matchId} match={m} rules={rules} busy={busy}
+                // 申請が差し替わったら作り直す（開いていた確認を閉じる。見ていない値を承認させない）
+                <RedoNotice key={`${m.matchId}:${m.redoRequest!.requestedAt}`} match={m} rules={rules} busy={busy}
                   onAct={(action) => reportMatch(event.csEventId, m.matchId,
                     action === "redoWithdraw" ? { action } : { action, requestedAt: m.redoRequest!.requestedAt })} />
               ))}
@@ -423,16 +426,35 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
             round={event.rounds.find((round) => round.matches.some((match) => match.matchId === inputMatch.matchId))}
             busy={busy}
             error={inputError}
+            request={rejoin && inputMatch.canRedo === true}
             onClose={() => {
               setInputMatch(null);
               setInputError(null);
             }}
-            onReport={(body) => reportMatch(event.csEventId, inputMatch.matchId,
-              !rejoin || body.auto ? body
-                : { ...(inputMatch.canRedo ? { action: "redoRequest" as const } : {}), ...body, expectedStatus: inputMatch.status })}
+            onReport={(body) => {
+              if (!rejoin || body.auto) return reportMatch(event.csEventId, inputMatch.matchId, body);
+              const sent: ReportBody = { ...(inputMatch.canRedo ? { action: "redoRequest" } : {}), ...body, expectedStatus: inputMatch.status };
+              if (inputMatch.canRedo && game === "mahjong") {
+                setInputMatch(null);
+                return setRedoConfirm({ matchId: inputMatch.matchId, body: sent });
+              }
+              return reportMatch(event.csEventId, inputMatch.matchId, sent);
+            }}
           />
         );
       })()}
+      {redoConfirm && event && (
+        <BottomSheet open title="来ていたことを申請する" onClose={() => setRedoConfirm(null)}>
+          <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">
+            持ち点 {(redoConfirm.body.points ?? 0).toLocaleString("en-US")}点 で、来ていたことを申請します。同卓の人が承認すると結果を決め直します
+          </p>
+          <div className="mt-6 flex gap-2">
+            <Button variant="secondary" onClick={() => setRedoConfirm(null)}>戻る</Button>
+            <Button variant="primary" disabled={busy}
+              onClick={() => { reportMatch(event.csEventId, redoConfirm.matchId, redoConfirm.body); setRedoConfirm(null); }}>申請する</Button>
+          </div>
+        </BottomSheet>
+      )}
     </div>
   );
 }
@@ -800,15 +822,15 @@ function RedoNotice({ match, rules, busy, onAct }: {
     );
   }
   const approve = ask === "redoApprove";
+  const value = request.points != null
+    ? <p className="mt-1 text-[15px] text-[color:var(--eb-ink)]">申請の{rules.scoreLabel}: {request.points.toLocaleString("en-US")}{rules.unit}</p>
+    : request.winnerName != null
+      ? <p className="mt-1 text-[15px] text-[color:var(--eb-ink)]">申請の結果: {request.winnerName}さんの勝ち</p>
+      : null;
   return (
     <GlassCard tone="gold" padding="md">
       <p className="text-[15px] font-bold text-[color:var(--eb-ink)]">{request.displayName}さんから「{match.label}に来ていた」と申請がありました</p>
-      {request.points != null && (
-        <p className="mt-1 text-[15px] text-[color:var(--eb-ink)]">申請の{rules.scoreLabel}: {request.points.toLocaleString("en-US")}{rules.unit}</p>
-      )}
-      {request.winnerName != null && (
-        <p className="mt-1 text-[15px] text-[color:var(--eb-ink)]">申請の結果: {request.winnerName}さんの勝ち</p>
-      )}
+      {value}
       <div className="mt-3 flex gap-2">
         <Button variant="secondary" disabled={busy} onClick={() => setAsk("redoReject")}>却下</Button>
         <Button variant="primary" disabled={busy} onClick={() => setAsk("redoApprove")}>承認</Button>
@@ -820,6 +842,7 @@ function RedoNotice({ match, rules, busy, onAct }: {
               ? `${request.displayName}さんが来ていたと認めます。この卓の結果を決め直し、次の卓へ進んだ人が入れ替わることがあります`
               : `${request.displayName}さんの申請を却下します。この卓の結果は変わりません`}
           </p>
+          {value}
           <div className="mt-6 flex gap-2">
             <Button variant="secondary" onClick={() => setAsk(null)}>戻る</Button>
             <Button variant={approve ? "primary" : "danger"} disabled={busy} onClick={() => { onAct(ask); setAsk(null); }}>
@@ -895,6 +918,7 @@ function CsInputSheet({
   round,
   busy,
   error,
+  request = false,
   onClose,
   onReport,
 }: {
@@ -904,9 +928,12 @@ function CsInputSheet({
   round: PubCsEvent["rounds"][number] | undefined;
   busy: boolean;
   error: string | null;
+  /** 確定済みの卓の「来ていた」申請として開いた（送信ボタンの文言を申請にする。麻雀は呼ぶ側で確認をはさむ） */
+  request?: boolean;
   onClose: () => void;
   onReport: (body: ReportBody) => void;
 }) {
+  const submitLabel = request ? "申請する" : "申告する";
   const advancement = manual
     ? round?.type === "final" ? "決勝です。1位が優勝です。" : `上位${match.advanceCount ?? round?.advanceCount ?? 1}名が次へ進出。`
     : null;
@@ -927,7 +954,7 @@ function CsInputSheet({
   // 勝者を申告する種目（ビリヤード）・点数を申告する種目（ポーカー・ダーツ）は別シート（hooks の後ろで分岐する）。
   if (iAmIn && rules.report === "winner") {
     return (
-      <WinnerInputSheet match={match} rules={rules} busy={busy} error={error}
+      <WinnerInputSheet match={match} rules={rules} busy={busy} error={error} submitLabel={submitLabel}
         onClose={onClose} onReport={(winner) => onReport({ winner, expectedStatus: match.status })} />
     );
   }
@@ -939,7 +966,7 @@ function CsInputSheet({
   }
   if (iAmIn && rules.game !== "mahjong") {
     return (
-      <ChipsInputSheet match={match} rules={rules} advancement={advancement} busy={busy} error={error}
+      <ChipsInputSheet match={match} rules={rules} advancement={advancement} busy={busy} error={error} submitLabel={submitLabel}
         onClose={onClose} onReport={(points) => onReport({ points, expectedStatus: match.status,
           ...(match.status === "tiebreak" ? { tiebreakRound: match.tiebreakRound } : {}) })} />
     );
@@ -1012,7 +1039,7 @@ function CsInputSheet({
               disabled={!canSubmit}
               loading={busy}
             >
-              申告する
+              {request ? "確認へ進む" : "申告する"}
             </Button>
           </div>
         </>
@@ -1086,12 +1113,13 @@ const CHIPS_MAX = 1_000_000;
  * 見出し（終了時のチップ／カウントアップの点数）と単位はルール表から。
  * 全員の申告がそろった瞬間に確定し、次の卓に申告が入ると直せないので、送る前に画面内で1回確認する（confirm() は LINE で使わない）。
  */
-function ChipsInputSheet({ match, rules, advancement, busy, error, onClose, onReport }: {
+function ChipsInputSheet({ match, rules, advancement, busy, error, submitLabel, onClose, onReport }: {
   match: PubCsMatch;
   rules: GameCsRules;
   advancement: string | null;
   busy: boolean;
   error: string | null;
+  submitLabel: string;
   onClose: () => void;
   onReport: (points: number) => void;
 }) {
@@ -1119,7 +1147,7 @@ function ChipsInputSheet({ match, rules, advancement, busy, error, onClose, onRe
           {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
           <div className="mt-6 flex gap-2">
             <Button variant="secondary" onClick={() => setConfirming(false)} disabled={busy}>戻る</Button>
-            <Button variant="primary" onClick={() => onReport(value)} disabled={busy} loading={busy}>申告する</Button>
+            <Button variant="primary" onClick={() => onReport(value)} disabled={busy} loading={busy}>{submitLabel}</Button>
           </div>
         </>
       ) : (
@@ -1162,11 +1190,12 @@ function ChipsInputSheet({ match, rules, advancement, busy, error, onClose, onRe
  * 2人の申告が一致した瞬間に確定するので、送る前に画面内で1回確認する（confirm() は LINE で使わない）。
  * 相手の lineUserId は画面に来ないので、me / opponent で送る。
  */
-function WinnerInputSheet({ match, rules, busy, error, onClose, onReport }: {
+function WinnerInputSheet({ match, rules, busy, error, submitLabel, onClose, onReport }: {
   match: PubCsMatch;
   rules: GameCsRules;
   busy: boolean;
   error: string | null;
+  submitLabel: string;
   onClose: () => void;
   onReport: (winner: "me" | "opponent") => void;
 }) {
@@ -1186,7 +1215,7 @@ function WinnerInputSheet({ match, rules, busy, error, onClose, onReport }: {
           {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
           <div className="mt-6 flex gap-2">
             <Button variant="secondary" onClick={() => setPicked(null)} disabled={busy}>戻る</Button>
-            <Button variant="primary" onClick={() => onReport(picked)} disabled={busy} loading={busy}>申告する</Button>
+            <Button variant="primary" onClick={() => onReport(picked)} disabled={busy} loading={busy}>{submitLabel}</Button>
           </div>
         </>
       ) : (

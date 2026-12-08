@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
 
 // CS当日の「欠席」: 同卓の人が、来ない人を欠席にする／取り消す。画面は相手の ID を持たないので卓の中の並び位置で送る。
@@ -155,8 +155,24 @@ describe("欠席にされた本人の画面", () => {
     fireEvent.click(within(card).getByRole("button", { name: "来ていたことを申請する" }));
     fireEvent.change(screen.getByLabelText("終了時のチップ"), { target: { value: "300" } });
     fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
-    fireEvent.click(screen.getByRole("button", { name: "申告する" }));
+    // 申告ではなく申請だと分かる文言にする
+    expect(screen.queryByRole("button", { name: "申告する" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "申請する" }));
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoRequest", points: 300, expectedStatus: "completed" }));
+  });
+
+  test("麻雀: 持ち点を入れ、確認をはさんで申請する", async () => {
+    mockGet(event([player("一位", false, 50000, { rank: 1 }), player("二位", false, 30000, { rank: 2 }), player("三位", false, 20000, { rank: 3 }),
+      player("自分", true, null, { rank: 4, absent: true })], {}, { status: "completed", canRedo: true }), "mahjong");
+    render(<MahjongCsView />);
+    fireEvent.click(within(await myTable()).getByRole("button", { name: "来ていたことを申請する" }));
+    fireEvent.change(screen.getByPlaceholderText("25000"), { target: { value: "40000" } });
+    expect(screen.queryByRole("button", { name: "申告する" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
+    expect(fetch).not.toHaveBeenCalledWith("/api/mahjong/cs/match", expect.anything());
+    expect(screen.getByText("持ち点 40,000点 で、来ていたことを申請します。同卓の人が承認すると結果を決め直します")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "申請する" }));
+    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoRequest", points: 40000, expectedStatus: "completed" }));
   });
 
   test("申請できない（次の卓が始まった・管理者が欠席にした）確定済みの卓にはボタンを出さない", async () => {
@@ -214,7 +230,7 @@ describe("欠席にされた本人の画面", () => {
     render(<MahjongCsView game="billiards" />);
     fireEvent.click(within(await myTable()).getByRole("button", { name: "来ていたことを申請する" }));
     fireEvent.click(screen.getByRole("button", { name: "自分（あなた）" }));
-    fireEvent.click(screen.getByRole("button", { name: "申告する" }));
+    fireEvent.click(screen.getByRole("button", { name: "申請する" }));
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoRequest", winner: "me", expectedStatus: "completed" }));
   });
 
@@ -247,6 +263,8 @@ describe("確定済みの卓の「来ていた」申請と承認", () => {
     expect(within(box).getByText("申請のチップ: 300チップ")).toBeInTheDocument();
     fireEvent.click(within(box).getByRole("button", { name: "承認" }));
     expect(fetch).not.toHaveBeenCalledWith("/api/poker/cs/match", expect.anything());
+    // 確認にも申請の値を出す
+    expect(screen.getByRole("dialog")).toHaveTextContent("申請のチップ: 300チップ");
     fireEvent.click(screen.getByRole("button", { name: "承認する" }));
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoApprove", requestedAt: AT }));
   });
@@ -282,6 +300,24 @@ describe("確定済みの卓の「来ていた」申請と承認", () => {
     fireEvent.click(screen.getByRole("button", { name: "承認する" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("申請の内容が変わりました。画面を更新してください");
     expect(gets).toBe(2);
+  });
+
+  test("承認の確認を開いている間に申請が差し替わったら、確認を閉じる（見ていない値を承認させない）", async () => {
+    jest.useFakeTimers();
+    try {
+      let request = { mine: false, displayName: "申請した人", requestedAt: AT, points: 300 };
+      global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ event: withRequest(request), entered: true }) })) as jest.Mock;
+      render(<MahjongCsView game="poker" />);
+      fireEvent.click(within(await notice()).getByRole("button", { name: "承認" }));
+      expect(screen.getByRole("button", { name: "承認する" })).toBeInTheDocument();
+      request = { ...request, requestedAt: "2099-12-01T03:05:00.000Z", points: 999 };
+      await act(async () => { await jest.advanceTimersByTimeAsync(16000); });
+      expect(within(await notice()).getByText("申請のチップ: 999チップ")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "承認する" })).toBeNull();
+      expect(fetch).not.toHaveBeenCalledWith("/api/poker/cs/match", expect.anything());
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("申請が無ければお知らせは出ない", async () => {
