@@ -122,7 +122,10 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
         return {
           matchId: m.matchId, label: m.label, status: m.status, players: m.players.map((p) => player(p, m.claims,
             // 自分と同じ同点の組で、今の回をまだ出していない人（自分が欠席にできる相手）
-            !!tb && !!meIn && !p.absent && sameGroup!(meIn, p) && p.tiebreakPoints?.[tb.tiebreakLevel[p.lineUserId] - 1] == null)),
+            !!tb && !!meIn && !p.absent && sameGroup!(meIn, p)
+            // 承認でやり直した卓は、承認した人に、戻った人のぶんだけ（markAbsent と同じ条件。押しても 409 になる印を出さない）
+            && (!m.redoApproved || (m.redoApproved.by.includes(userId) && p.lineUserId === m.redoApproved.lineUserId))
+            && p.tiebreakPoints?.[tb.tiebreakLevel[p.lineUserId] - 1] == null)),
           ...(typeof m.advanceCount === "number" ? { advanceCount: m.advanceCount } : {}),
           pendingSeats: (m.seats ?? []).flatMap((seat) =>
             seat?.kind === "ticket" && typeof seat.fromMatchId === "string" && !seat.lineUserId

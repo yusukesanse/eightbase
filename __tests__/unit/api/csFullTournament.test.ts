@@ -1100,6 +1100,12 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       await redoOk(big, "p3", "P", "redoApprove", { requestedAt: requestedAt(db, big, "P") });
       expect(match(db, big, "P").status).toBe("tiebreak");
       await ok(big, "p4", "P", { points: 5, tiebreakRound: 1 });
+      // 公開DTO: 押しても 409 になる「欠席にする」の印は出さない（承認した人に、戻った人のぶんだけ）
+      const pendingFor = (uid: string) => (pubMatch(db, big, uid, "P").players as { displayName: string; tiebreakPending?: boolean }[])
+        .filter((x) => x.tiebreakPending).map((x) => x.displayName);
+      expect(pendingFor("p4")).toEqual([]);
+      expect(pendingFor("p8")).toEqual([]);
+      expect(pendingFor("p3")).toEqual(["p8"]);
       // 承認していない p4・戻った p8 は誰も欠席にできない。承認した p3 も、戻った人以外は欠席にできない
       for (const [actor, target] of [["p4", "p3"], ["p4", "p8"], ["p8", "p3"], ["p3", "p4"], ["p1", "p8"]]) {
         const res = await absent(big, actor, "P", target);
