@@ -57,16 +57,23 @@ export default function GameHistoryPanel({ gameCategory, onSaved }: { gameCatego
     loadDetail(eventDate);
   };
 
-  /** 1試合を保存する。失敗したら理由を返す（成功は null）。 */
+  /**
+   * 1試合を保存する。失敗したら理由を返す（成功は null）。
+   * ⚠️ 保存先は「最後に押した日（date）」ではなく**画面に出ている日（detail.eventDate）**。
+   * 日付を続けて押して応答が前後すると、この2つは食い違う。種目名や試合番号は日をまたいで同じなので、
+   * date を使うと別の日の点数を書き換えてしまう。
+   */
   const save = async (edit: object): Promise<string | null> => {
+    const eventDate = detail?.eventDate;
+    if (!eventDate) return "保存に失敗しました";
     const res = await fetch(API, {
       method: "PATCH",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ gameCategory, seasonId, eventDate: date, edit }),
+      body: JSON.stringify({ gameCategory, seasonId, eventDate, edit }),
     }).catch(() => null);
     if (!res?.ok) return (await res?.json().catch(() => null))?.error ?? "保存に失敗しました";
-    if (date) await loadDetail(date);
+    await loadDetail(eventDate);
     onSaved?.();
     return null;
   };

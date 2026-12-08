@@ -138,6 +138,33 @@ describe("履歴", () => {
     expect(within(card).getByLabelText("選手aのスコア")).toBeInTheDocument();
   });
 
+  // 日付を続けて押し、先に押した日の応答が後から届いても、画面に出ている日へ保存する（別の日を書き換えない）。
+  test("保存先は、最後に押した日ではなく表示中の日", async () => {
+    const inner = global.fetch as jest.Mock;
+    let releaseOld: () => void = () => {};
+    global.fetch = jest.fn(async (url: string, options?: RequestInit) => {
+      const u = String(url);
+      const day = (eventDate: string) => ({ ok: true, status: 200, json: async () => ({ day: { eventDate, finishedAt: "x", records: DETAIL.darts, totals: [] } }) });
+      if (!options?.method && u.endsWith("eventDate=2026-12-01")) {
+        await new Promise<void>((resolve) => { releaseOld = resolve; });
+        return day("2026-12-01");
+      }
+      // 後から押した日は、先に押した日の応答が届くまで返ってこない。
+      if (!options?.method && u.endsWith("eventDate=2026-11-17")) return new Promise(() => {});
+      return inner(url, options);
+    }) as jest.Mock;
+    render(<SeasonRankingPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /2026-12-01/ }));
+    fireEvent.click(screen.getByRole("button", { name: /2026-11-17/ }));
+    releaseOld();
+    const card = (await screen.findByText("カウントアップ")).closest("section")!;
+    const shown = screen.getByRole("heading", { name: /の合計/ }).textContent!.slice(0, 10);
+    fireEvent.click(within(card).getByRole("button", { name: "直す" }));
+    fireEvent.change(within(card).getByLabelText("選手aのスコア"), { target: { value: "450" } });
+    fireEvent.click(within(card).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(patchBody()?.eventDate).toBe(shown));
+  });
+
   test("ビリヤード: 勝者と敗者の玉数を直して送る", async () => {
     game = "billiards";
     const card = await openDay();
