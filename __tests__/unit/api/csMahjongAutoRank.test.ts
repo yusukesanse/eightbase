@@ -162,3 +162,13 @@ test.each([25000, 0, 100000, 26000, 24000, -1200, 33300])("デモの補完: 自�
   expect(new Set(pts).size).toBe(4);
   expect(pts.reduce((s, x) => s + x, 0)).toBe(100000);
 });
+
+test("M-8: 申告の応答に同卓者の lineUserId（championId）を出さない", async () => {
+  seed();
+  await reportAll([40000, 30000, 20000, 10000]);
+  for (const id of ["a", "b", "e"]) await send(id, { points: 25000 }, "F");
+  const res = await send("f", { points: 25000 }, "F");
+  const json = await res.json();
+  expect(json).not.toHaveProperty("championId");
+  expect(JSON.stringify(json)).not.toMatch(/"(a|b|e|f)"/);
+});

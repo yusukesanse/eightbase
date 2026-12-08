@@ -268,7 +268,6 @@ export async function PATCH(req: NextRequest) {
         error: allReported && !v.ok ? v.error : undefined,
         matchStatus: match.status,
         eventStatus: status,
-        championId: championId ?? null,
       };
     });
 
@@ -287,8 +286,8 @@ export async function PATCH(req: NextRequest) {
       mismatch: result.mismatch,
       error: result.error,
       matchStatus: result.matchStatus,
+      // 応答に同卓者の lineUserId（championId）は出さない。画面は使っていない
       status: result.eventStatus,
-      championId: result.championId,
     });
   } catch (error) {
     console.error("[mahjong/cs/match] PATCH error:", error);
