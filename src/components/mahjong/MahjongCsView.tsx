@@ -625,7 +625,8 @@ function MatchCard({
   // 持ち点が無ければ結果の申告で、追加勝負の値を出さずに欠席にされた人（持ち点あり）は自分の欠席の取り消しで戻る
   const redo = onAbsent != null && done && match.canRedo === true;
   const meAbsent = me?.absent === true && (redo || (!hideReport && !done && canReport));
-  const selfCancel = meAbsent && !winner && !done && me?.points != null;
+  // 勝者を申告する種目は確定時に points（1/0）が入るので、持ち点の有無では見分けない
+  const selfCancel = meAbsent && !winner && me?.points != null;
   // 麻雀の tiebreak は「同点の人が着順を選ぶ」（追加の勝負はしない）
   const pickRank = rules.game === "mahjong";
   const disputed = match.status === "disputed";

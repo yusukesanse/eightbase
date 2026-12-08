@@ -731,6 +731,23 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       expect(playerIds(db, poker, "F").sort()).toEqual(["p3", "s"]);
     });
 
+    test("ポーカー: 追加ハンドを出さずに欠席にされて確定した卓は、本人が自分の欠席を取り消すと追加ハンド待ちに戻る", async () => {
+      const db = await start(poker);
+      for (const id of ["p1", "p2", "p3"]) await ok(poker, id, "P", { points: 100 });
+      await ok(poker, "p1", "P", { points: 5, tiebreakRound: 1 });
+      await ok(poker, "p2", "P", { points: 9, tiebreakRound: 1 });
+      await absentOk(poker, "p1", "P", "p3");
+      expect(match(db, poker, "P").status).toBe("completed");
+      expect(playerIds(db, poker, "F").sort()).toEqual(["p2", "s"]);
+      expect(canRedo(db, poker, "p3", "P")).toBe(true);
+      // 持ち点の書き直しは受け付けない
+      expect((await send(poker, "p3", "P", { points: 999 })).status).toBe(409);
+      expect((await absentOk(poker, "p3", "P", "p3", false)).status).toBe("tiebreak");
+      expect(playerIds(db, poker, "F")).toEqual(["s"]);
+      await ok(poker, "p3", "P", { points: 10, tiebreakRound: 1 });
+      expect(playerIds(db, poker, "F").sort()).toEqual(["p3", "s"]);
+    });
+
     test("ダーツ: 決勝が欠席で確定して大会が終わっていても、本人はやり直せる。未確定に戻ったら大会は進行中に戻り、優勝・表彰を消す", async () => {
       const db = await start(darts);
       for (const [m, [a, b, c]] of [["X", ["x1", "x2", "x3"]], ["Y", ["y1", "y2", "y3"]]] as const) {

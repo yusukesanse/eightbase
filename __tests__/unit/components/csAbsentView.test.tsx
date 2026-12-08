@@ -154,6 +154,15 @@ describe("欠席にされた本人の画面", () => {
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 2, absent: false, expectedStatus: "tiebreak" }));
   });
 
+  test("追加勝負の値を出さずに欠席にされたまま確定した卓は、やり直せる間「自分の欠席を取り消す」で戻る（持ち点のシートは出さない）", async () => {
+    mockGet(event([player("勝った人", false, 100, { rank: 1 }), player("自分", true, 100, { rank: 2, absent: true })], {}, { status: "completed", canRedo: true }), "poker");
+    render(<MahjongCsView game="poker" />);
+    const card = await myTable();
+    expect(within(card).queryByRole("button", { name: "自分の結果を入れる" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "自分の欠席を取り消す" }));
+    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 1, absent: false, expectedStatus: "completed" }));
+  });
+
   test("ビリヤード: 欠席で負けになった本人は「自分の結果を入れる」から勝敗を申告できる", async () => {
     mockGet(event([player("相手", false, 1, { rank: 1 }), player("自分", true, 0, { rank: 2, absent: true })], {}, { status: "completed", canRedo: true }), "billiards");
     render(<MahjongCsView game="billiards" />);
