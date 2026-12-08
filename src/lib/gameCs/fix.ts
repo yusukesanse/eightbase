@@ -114,6 +114,9 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
           if (ri < 0) return { status: 404 as const, error: "対象の試合が見つかりません" };
           const round = rounds[ri];
           const match = round.matches.find((m) => m.matchId === matchId)!;
+          // 管理者の入力を正とする: 出ていた申請と「欠席から戻った人」の印は残さない
+          delete match.redoRequest;
+          delete match.returnedIds;
           // 札の席がまだ埋まっていない（席数は卓ごとに違うので 4 と比べない）
           if (match.players.length < (match.seats ?? []).length) return { status: 409 as const, error: "この卓はまだ全員そろっていません" };
           if ([...absentIds].some((id) => !match.players.some((p) => p.lineUserId === id))) return NOT_IN_MATCH;
@@ -207,6 +210,9 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
         if (ri < 0) return { status: 404 as const, error: "対象の試合が見つかりません" };
         const round = rounds[ri];
         const match = round.matches[mi];
+        // 管理者の入力を正とする: 出ていた申請と「欠席から戻った人」の印は残さない
+        delete match.redoRequest;
+        delete match.returnedIds;
 
         if (isManualCs(event) && match.players.length < 4) {
           return { status: 409 as const, error: "この卓はまだ全員そろっていません" };

@@ -306,6 +306,12 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                   ? `（上位${m.advanceCount}名通過）` : ""}
                               </span>
                               <div className="flex items-center gap-2">
+                                {/* 欠席で確定した卓に、本人が「来ていた」と申請している（同卓の人の承認待ち） */}
+                                {m.redoRequest && (
+                                  <span className="inline-flex rounded-full bg-orange-50 px-2 py-0.5 text-xs font-bold text-orange-600">
+                                    欠席の申請中（{selected.entrants.find((e) => e.lineUserId === m.redoRequest?.lineUserId)?.displayName ?? "不明"}）
+                                  </span>
+                                )}
                                 <span
                                   className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${
                                     m.status === "completed"

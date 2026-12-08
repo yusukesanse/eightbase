@@ -1,4 +1,4 @@
-import { cutsFor, evaluateMahjongMatch, evaluateScoreMatch, markAbsent, podiumOf, rejoin, reportedIn, tieRankOptions, withPoints, withTiebreak } from "@/lib/gameCsMatch";
+import { cutsFor, evaluateMahjongMatch, evaluateScoreMatch, markAbsent, podiumOf, rejoin, reportedIn, sameTieGroup, tieRankOptions, withPoints, withTiebreak } from "@/lib/gameCsMatch";
 import type { MahjongCsMatchPlayer } from "@/types";
 
 const p = (id: string, points: number | null, tiebreakPoints?: number[]): MahjongCsMatchPlayer =>
@@ -193,15 +193,23 @@ describe("追加勝負の途中の欠席・復帰（2026-12-08 追加決定）",
       expect(mark("b", "a")).toMatchObject({ ok: false, status: 409 });
       expect(mark("c", "a")).toMatchObject({ ok: false, status: 409, error: "申告済みの人は欠席にできません" });
     });
-    test("追加勝負中: 同卓の人は欠席を取り消せない（409）。持ち点のある本人は自分で取り消せる", () => {
+    test("欠席の取り消し: 追加勝負中は同卓の人も取り消せない（409）。本人はいつでも取り消せない（申告で戻る）", () => {
       expect(mark("a", "d", false)).toMatchObject({ ok: false, status: 409 });
       expect(mark("a", "e", false)).toMatchObject({ ok: false, status: 409 });
-      const self = mark("e", "e", false);
-      expect(self.ok && self.players[4]).toEqual(p("e", 100));
+      for (const id of ["d", "e"]) {
+        expect(mark(id, id, false)).toMatchObject({ ok: false, status: 409 });
+        expect(markAbsent(players, id, id, false, reportedIn(pre), true, false)).toMatchObject({ ok: false, status: 409 });
+      }
+      // 追加勝負でなければ、同卓の別の人は取り消せる
+      expect(markAbsent(players, "a", "d", false, reportedIn(pre), true, false)).toMatchObject({ ok: true });
     });
-    test("持ち点の無い本人は、欠席の取り消しでは戻れない（持ち点の申告で戻る。取り消しだけで卓を申告待ちに戻させない）", () => {
-      expect(mark("d", "d", false)).toMatchObject({ ok: false, status: 409 });
-      expect(markAbsent(players, "d", "d", false, reportedIn(pre), true, false)).toMatchObject({ ok: false, status: 409 });
+    test("追加勝負中: 同じ同点の組の人だけ欠席にできる（組の外の人は押せない）。欠席から戻った人は押せない", () => {
+      const extra = { sameGroup: sameTieGroup(pre) };
+      const go = (actor: string, target: string, more = {}) =>
+        markAbsent(players, actor, target, true, reportedIn(pre), true, true, { ...extra, ...more });
+      expect(go("a", "b")).toMatchObject({ ok: true });
+      expect(go("c", "b")).toMatchObject({ ok: false, status: 409, error: "同点の相手だけ欠席にできます" });
+      expect(go("a", "b", { returnedIds: ["a"] })).toMatchObject({ ok: false, status: 409 });
     });
   });
 });

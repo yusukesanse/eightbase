@@ -379,6 +379,13 @@ export interface MahjongCsMatch {
   advanceCount?: number;   // 未設定ならラウンドの値を使う
   /** 勝者の申告（申告者の lineUserId → 勝ったと申告した人）。ビリヤードだけ */
   claims?: Record<string, string>;
+  /**
+   * 欠席で確定した卓の「来ていた」申請（卓に1件）。同卓の欠席でなかった人が承認するまで、卓・勝ち上がりは動かない。
+   * points＝申請の値（点数の種目・麻雀）、claim＝勝ったと申請した人の lineUserId（ビリヤード）。
+   */
+  redoRequest?: { lineUserId: string; points?: number; claim?: string; requestedAt: string };
+  /** 欠席から戻った人（確定前の申告・承認）。この卓ではほかの人を欠席にできない */
+  returnedIds?: string[];
 }
 
 /** CSの1ラウンド（予選/準決/決勝） */

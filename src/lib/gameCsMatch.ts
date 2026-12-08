@@ -187,15 +187,27 @@ export function absentTargetId(players: P[], body: { targetUserId?: unknown; tar
 export type AbsentResult = { ok: true; players: P[] } | { ok: false; status: 400 | 403 | 409; error: string };
 
 /**
+ * 追加勝負（麻雀は着順選び）で「同じ同点の組」か。評価結果で回番号と順位が同じ人どうし。
+ * 追加勝負の途中に欠席にできるのは同じ組の人だけ（markAbsent の extra.sameGroup に渡す）。
+ */
+export function sameTieGroup(result: ScoreMatchResult): (a: P, b: P) => boolean {
+  const rank = (p: P) => result.players.find((x) => x.lineUserId === p.lineUserId)?.rank;
+  const level = (p: P) => result.tiebreakLevel[p.lineUserId];
+  return (a, b) => !!level(a) && level(a) === level(b) && rank(a) === rank(b);
+}
+
+/**
  * 同卓の人が targetId を欠席にする／欠席を取り消す。卓が未確定・席がそろっていることは呼ぶ側で確かめる。
  * - 欠席にする: 押す人は卓にいて欠席でない。mustReport の種目は押す人が自分の結果を申告済み。対象は同じ卓の別人で、まだ申告していない人。
- * - 取り消す: 同卓の誰でも。ただし追加勝負の途中（tiebreak）は本人だけ（同卓の人が外すと、出ている追加勝負の値を残したまま
- *   持ち点を書き直せてしまう）。本人は持ち点が無ければ持ち点の申告で、あれば自分の欠席の取り消しで復帰する。
+ *   欠席から戻った人（extra.returnedIds）はこの卓で押せない。追加勝負の途中は、同じ同点の組（extra.sameGroup）の人だけ押せる。
+ * - 取り消す: 同卓の別の人だけ。追加勝負の途中（tiebreak）は取り消せない（外すと、出ている追加勝負の値を残したまま持ち点を書き直せる）。
+ *   本人は取り消せない（自分の結果を申告すれば欠席が外れる。確定済みの卓は申請と承認）。
  * reported は「その人が自分の結果を申告済みか」（点数の種目は points、勝者を申告する種目は claims）。
  */
 export function markAbsent(
   players: P[], actorId: string, targetId: string | undefined, absent: boolean,
   reported: (p: P) => boolean, mustReport: boolean, tiebreak = false,
+  extra: { returnedIds?: string[]; sameGroup?: (a: P, b: P) => boolean } = {},
 ): AbsentResult {
   const actor = players.find((x) => x.lineUserId === actorId);
   const target = players.find((x) => x.lineUserId === targetId);
@@ -203,16 +215,17 @@ export function markAbsent(
   if (!target) return { ok: false, status: 400, error: "欠席にする人が同じ卓にいません" };
   if (!absent) {
     if (!target.absent) return { ok: false, status: 409, error: "この人は欠席になっていません" };
-    if (tiebreak && target !== actor) return { ok: false, status: 409, error: "同点の決着がつくまで取り消せません。本人が操作すると欠席が外れます" };
-    // 持ち点の無い本人は持ち点の申告で戻る（取り消しだけで卓を申告待ちに戻すと、ほかの人が持ち点を書き直せる）
-    if (mustReport && target === actor && target.points == null) return { ok: false, status: 409, error: "自分の結果を申告すると欠席が外れます" };
+    if (target === actor) return { ok: false, status: 409, error: "自分の欠席は取り消せません。自分の結果を申告すると欠席が外れます" };
+    if (tiebreak) return { ok: false, status: 409, error: "同点の決着がつくまで取り消せません。本人が申告すると欠席が外れます" };
     return { ok: true, players: players.map((x) => (x === target ? present(x) : x)) };
   }
   if (target === actor) return { ok: false, status: 400, error: "自分を欠席にはできません" };
   if (actor.absent) return { ok: false, status: 409, error: "欠席の人は操作できません。先に自分の結果を申告してください" };
+  if (extra.returnedIds?.includes(actorId)) return { ok: false, status: 409, error: "欠席から戻った人は、この卓でほかの人を欠席にできません" };
   if (mustReport && !reported(actor)) return { ok: false, status: 409, error: "自分の結果を申告してから操作してください" };
   if (reported(target)) return { ok: false, status: 409, error: "申告済みの人は欠席にできません" };
   if (target.absent) return { ok: false, status: 409, error: "この人はすでに欠席になっています" };
+  if (tiebreak && extra.sameGroup && !extra.sameGroup(actor, target)) return { ok: false, status: 409, error: "同点の相手だけ欠席にできます" };
   return { ok: true, players: players.map((x) => (x === target ? { ...x, absent: true, absentBy: actorId } : x)) };
 }
 

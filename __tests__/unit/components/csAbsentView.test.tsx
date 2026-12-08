@@ -113,15 +113,23 @@ describe("追加勝負の途中", () => {
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 2, absent: true, expectedStatus: "tiebreak" }));
   });
 
-  test("麻雀: 着順選びの対象でない人は、まだ選んでいない人を欠席にできる", async () => {
-    mockGet(event([player("自分", true, 40000), player("選んだ人", false, 20000), player("選んでいない人", false, 20000, pending), player("もう一人", false, 20000, pending)],
-      {}, { status: "tiebreak", tiebreakMine: false, rankConflict: false }), "mahjong");
+  test("麻雀: 着順を選び終えた人は、同じ同点の組でまだ選んでいない人を欠席にできる", async () => {
+    mockGet(event([player("一位", false, 40000), player("自分", true, 20000), player("選んでいない人", false, 20000, pending), player("もう一人", false, 20000, pending)],
+      {}, { status: "tiebreak", tiebreakMine: true, tiebreakRound: 1, tiebreakSubmitted: true, tiebreakValue: 2, tieRankOptions: [2, 3, 4], rankConflict: false }), "mahjong");
     render(<MahjongCsView />);
     const card = await myTable();
-    expect(within(card).queryByRole("button", { name: "選んだ人を欠席にする" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: "一位を欠席にする" })).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "選んでいない人を欠席にする" }));
     fireEvent.click(screen.getByRole("button", { name: "欠席にする" }));
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 2, absent: true, expectedStatus: "tiebreak" }));
+  });
+
+  test("同点の組の外の人（追加勝負の対象でない人）には「欠席にする」を出さない", async () => {
+    mockGet(event([player("自分", true, 40000), player("選んだ人", false, 20000), player("選んでいない人", false, 20000), player("もう一人", false, 20000)],
+      {}, { status: "tiebreak", tiebreakMine: false, rankConflict: false }), "mahjong");
+    render(<MahjongCsView />);
+    const card = await myTable();
+    expect(within(card).queryByRole("button", { name: /欠席/ })).toBeNull();
   });
 
   test("自分が今の回をまだ出していなければ「欠席にする」は出ない。追加勝負の途中は、他の人の欠席の「取り消す」も出ない", async () => {
@@ -138,23 +146,24 @@ describe("欠席にされた本人の画面", () => {
   const done = (me: Record<string, unknown>, matchOver: Record<string, unknown> = {}) =>
     event([player("勝った人", false, 100, { rank: 1 }), player("自分", true, null, { rank: 2, absent: true, ...me })], {}, { status: "completed", ...matchOver });
 
-  test("欠席で確定した卓は、やり直せる間だけ「あなたの卓」に出て「自分の結果を入れる」を押せる。実際の状態（completed）を付けて送る", async () => {
+  test("欠席で確定した卓は、申請できる間だけ「あなたの卓」に出て「来ていたことを申請する」を押せる。値を入れて申請として送る", async () => {
     mockGet(done({}, { canRedo: true }), "poker");
     render(<MahjongCsView game="poker" />);
     const card = await myTable();
-    expect(within(card).getByText("あなたは欠席になっています。次の卓が始まるまでは、自分の結果を入れられます")).toBeInTheDocument();
-    fireEvent.click(within(card).getByRole("button", { name: "自分の結果を入れる" }));
+    expect(within(card).getByText("あなたは欠席になっています。来ていた場合は申請してください。同卓の人が承認すると結果を決め直します")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /結果を入れる|欠席を取り消す/ })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "来ていたことを申請する" }));
     fireEvent.change(screen.getByLabelText("終了時のチップ"), { target: { value: "300" } });
     fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
     fireEvent.click(screen.getByRole("button", { name: "申告する" }));
-    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", points: 300, expectedStatus: "completed" }));
+    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoRequest", points: 300, expectedStatus: "completed" }));
   });
 
-  test("やり直せない（次の卓が始まった）確定済みの卓にはボタンを出さない", async () => {
+  test("申請できない（次の卓が始まった・管理者が欠席にした）確定済みの卓にはボタンを出さない", async () => {
     mockGet(done({}), "poker");
     render(<MahjongCsView game="poker" />);
     await screen.findByText("CS");
-    expect(screen.queryByRole("button", { name: "自分の結果を入れる" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "来ていたことを申請する" })).toBeNull();
   });
 
   test("M-3: 追加勝負の途中でも、来なかった本人は持ち点のシートで申告できる（取り消してもらう案内は出さない）", async () => {
@@ -180,31 +189,33 @@ describe("欠席にされた本人の画面", () => {
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", points: 0, expectedStatus: "tiebreak" }));
   });
 
-  test("追加勝負の値を出さずに欠席にされた本人（持ち点あり）は、自分の欠席を取り消して戻る", async () => {
-    mockGet(event([player("相手1", false, 100), player("相手2", false, 100), player("自分", true, 100, { absent: true })], {}, { status: "tiebreak" }), "darts");
+  test("追加勝負の値を出さずに欠席にされた本人（持ち点あり）は、追加勝負の値を出せば戻れる（自分の欠席の取り消しは無い）", async () => {
+    mockGet(event([player("相手1", false, 100), player("相手2", false, 100), player("自分", true, 100, { absent: true })], {},
+      { status: "tiebreak", tiebreakMine: true, tiebreakRound: 1, tiebreakSubmitted: false }), "darts");
     render(<MahjongCsView game="darts" />);
     const card = await myTable();
-    expect(within(card).queryByRole("button", { name: "結果を申告" })).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: "自分の欠席を取り消す" }));
-    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 2, absent: false, expectedStatus: "tiebreak" }));
+    expect(within(card).getByText("あなたは欠席になっています。追加スローを申告すると欠席が外れます")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /結果を申告|欠席を取り消す/ })).toBeNull();
+    expect(within(card).getByRole("button", { name: "追加スローを申告" })).toBeInTheDocument();
   });
 
-  test("追加勝負の値を出さずに欠席にされたまま確定した卓は、やり直せる間「自分の欠席を取り消す」で戻る（持ち点のシートは出さない）", async () => {
+  test("追加勝負の値を出さずに欠席にされたまま確定した卓は、値を入れずに確認だけで申請する（持ち点のシートは出さない）", async () => {
     mockGet(event([player("勝った人", false, 100, { rank: 1 }), player("自分", true, 100, { rank: 2, absent: true })], {}, { status: "completed", canRedo: true }), "poker");
     render(<MahjongCsView game="poker" />);
-    const card = await myTable();
-    expect(within(card).queryByRole("button", { name: "自分の結果を入れる" })).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: "自分の欠席を取り消す" }));
-    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 1, absent: false, expectedStatus: "completed" }));
+    fireEvent.click(within(await myTable()).getByRole("button", { name: "来ていたことを申請する" }));
+    expect(screen.queryByLabelText("終了時のチップ")).toBeNull();
+    expect(fetch).not.toHaveBeenCalledWith("/api/poker/cs/match", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "申請する" }));
+    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoRequest", expectedStatus: "completed" }));
   });
 
-  test("ビリヤード: 欠席で負けになった本人は「自分の結果を入れる」から勝敗を申告できる", async () => {
+  test("ビリヤード: 欠席で負けになった本人は、勝敗を添えて申請する", async () => {
     mockGet(event([player("相手", false, 1, { rank: 1 }), player("自分", true, 0, { rank: 2, absent: true })], {}, { status: "completed", canRedo: true }), "billiards");
     render(<MahjongCsView game="billiards" />);
-    fireEvent.click(within(await myTable()).getByRole("button", { name: "自分の結果を入れる" }));
+    fireEvent.click(within(await myTable()).getByRole("button", { name: "来ていたことを申請する" }));
     fireEvent.click(screen.getByRole("button", { name: "自分（あなた）" }));
     fireEvent.click(screen.getByRole("button", { name: "申告する" }));
-    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", winner: "me", expectedStatus: "completed" }));
+    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoRequest", winner: "me", expectedStatus: "completed" }));
   });
 
   test("M-2: 送信中は欠席のボタンを押せない", async () => {
@@ -218,5 +229,53 @@ describe("欠席にされた本人の画面", () => {
     await waitFor(() => expect(within(card).getByRole("button", { name: "来ない人を欠席にする" })).toBeDisabled());
     release();
     await waitFor(() => expect(within(card).getByRole("button", { name: "来ない人を欠席にする" })).toBeEnabled());
+  });
+});
+
+describe("確定済みの卓の「来ていた」申請と承認", () => {
+  const AT = "2099-12-01T03:00:00.000Z";
+  // 申請は確定済みの卓に付く。承認する人の「あなたの卓」は次の卓になっているので、卓カードとは別にお知らせとして出す
+  const withRequest = (redoRequest: Record<string, unknown>, mePlayer = player("自分", true, 100, { rank: 1 })) =>
+    event([mePlayer, player("申請した人", false, null, { rank: 2, absent: true })], {}, { status: "completed", redoRequest });
+  const notice = () => screen.findByRole("region", { name: "欠席の申請" });
+
+  test("同卓の人には申請のお知らせ（誰が・どの卓・申請の値）が出て、確認をはさんで承認できる。見ていた申請の時刻を付けて送る", async () => {
+    mockGet(withRequest({ mine: false, displayName: "申請した人", requestedAt: AT, points: 300 }), "poker");
+    render(<MahjongCsView game="poker" />);
+    const box = await notice();
+    expect(within(box).getByText("申請した人さんから「予選A卓に来ていた」と申請がありました")).toBeInTheDocument();
+    expect(within(box).getByText("申請のチップ: 300チップ")).toBeInTheDocument();
+    fireEvent.click(within(box).getByRole("button", { name: "承認" }));
+    expect(fetch).not.toHaveBeenCalledWith("/api/poker/cs/match", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "承認する" }));
+    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoApprove", requestedAt: AT }));
+  });
+
+  test("却下も確認をはさんで送る。ビリヤードは誰の勝ちと申請したかが出る", async () => {
+    mockGet(withRequest({ mine: false, displayName: "申請した人", requestedAt: AT, winnerName: "申請した人" }, player("自分", true, 1, { rank: 1 })), "billiards");
+    render(<MahjongCsView game="billiards" />);
+    const box = await notice();
+    expect(within(box).getByText("申請の結果: 申請した人さんの勝ち")).toBeInTheDocument();
+    fireEvent.click(within(box).getByRole("button", { name: "却下" }));
+    fireEvent.click(screen.getByRole("button", { name: "却下する" }));
+    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoReject", requestedAt: AT }));
+  });
+
+  test("申請した本人には「申請中」と出て、取り下げられる（承認・却下は出ない）", async () => {
+    mockGet(event([player("勝った人", false, 100, { rank: 1 }), player("自分", true, null, { rank: 2, absent: true })], {},
+      { status: "completed", redoRequest: { mine: true, displayName: "自分", requestedAt: AT, points: 300 } }), "poker");
+    render(<MahjongCsView game="poker" />);
+    const box = await notice();
+    expect(within(box).getByText("予選A卓に来ていたことを申請中です。同卓の人の承認を待っています")).toBeInTheDocument();
+    expect(within(box).queryByRole("button", { name: /承認|却下/ })).toBeNull();
+    fireEvent.click(within(box).getByRole("button", { name: "申請を取り下げる" }));
+    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoWithdraw" }));
+  });
+
+  test("申請が無ければお知らせは出ない", async () => {
+    mockGet(event([player("自分", true, 100), player("相手")]), "poker");
+    render(<MahjongCsView game="poker" />);
+    await myTable();
+    expect(screen.queryByRole("region", { name: "欠席の申請" })).toBeNull();
   });
 });

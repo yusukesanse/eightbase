@@ -8,8 +8,8 @@ import { getActiveSeason } from "@/lib/mahjong";
 import { ensureCsClosed } from "@/lib/mahjongCsServer";
 import { isManualCs, waitlistPosition } from "@/lib/mahjongCsEntry";
 import { ticketLabel } from "@/lib/mahjongCsBracket";
-import { absenteeRedoBlocked } from "@/lib/gameCs/absent";
-import { cutsFor, evaluateCsMatch, evaluateMahjongMatch, legacyPoints, tieRankOptions } from "@/lib/gameCsMatch";
+import { absenteeRedoBlocked, redoRequestBlocked } from "@/lib/gameCs/absent";
+import { cutsFor, evaluateCsMatch, evaluateMahjongMatch, legacyPoints, present, sameTieGroup, tieRankOptions } from "@/lib/gameCsMatch";
 import { legacyWinRank } from "@/lib/gameCsWinnerMatch";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent } from "@/types";
@@ -101,8 +101,17 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
       advanceCount: r.advanceCount,
       matches: r.matches.map((m) => {
         // 追加勝負（麻雀は同点の人の着順選び）の対象か。evaluate は純関数・読み取りなし
+        // 追加勝負の値を出さずに欠席にされた本人（持ち点あり）は、値を出せば欠席が外れる。出席扱いで判定して対象・回番号を返す
+        const meIn = m.players.find((p) => p.lineUserId === userId);
+        const tbPlayers = meIn?.absent && meIn.points != null ? m.players.map((p) => (p === meIn ? present(p) : p)) : m.players;
         const tb = m.status === "tiebreak"
-          ? evaluateCsMatch(rules.game, m.players, cutsFor(r.type === "final", m.advanceCount ?? r.advanceCount)) : null;
+          ? evaluateCsMatch(rules.game, tbPlayers, cutsFor(r.type === "final", m.advanceCount ?? r.advanceCount)) : null;
+        const sameGroup = tb ? sameTieGroup(tb) : null;
+        // 確定済みの卓の「来ていた」申請。見えるのは申請した本人と、承認できる人（欠席でなかった同卓者）だけ
+        const request = manual && m.status === "completed" && m.redoRequest && meIn
+          && (m.redoRequest.lineUserId === userId || !meIn.absent)
+          && !absenteeRedoBlocked(event, event.rounds, m.matchId) ? m.redoRequest : null;
+        const nameIn = (id: string | undefined) => m.players.find((p) => p.lineUserId === id)?.displayName ?? "";
         const level = tb?.tiebreakLevel[userId];
         const tiebreakMine = !!level;
         const myTiebreakValue = level ? m.players.find((p) => p.lineUserId === userId)?.tiebreakPoints?.[level - 1] : undefined;
@@ -110,7 +119,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
         const total = mahjong && m.status === "reporting" ? evaluateMahjongMatch(m.players).total : undefined;
         return {
           matchId: m.matchId, label: m.label, status: m.status, players: m.players.map((p) => player(p, m.claims,
-            !!tb && !p.absent && !!tb.tiebreakLevel[p.lineUserId] && p.tiebreakPoints?.[tb.tiebreakLevel[p.lineUserId] - 1] == null)),
+            // 自分と同じ同点の組で、今の回をまだ出していない人（自分が欠席にできる相手）
+            !!tb && !!meIn && !p.absent && sameGroup!(meIn, p) && p.tiebreakPoints?.[tb.tiebreakLevel[p.lineUserId] - 1] == null)),
           ...(typeof m.advanceCount === "number" ? { advanceCount: m.advanceCount } : {}),
           pendingSeats: (m.seats ?? []).flatMap((seat) =>
             seat?.kind === "ticket" && typeof seat.fromMatchId === "string" && !seat.lineUserId
@@ -132,9 +142,14 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
             ...(mahjong ? { tieRankOptions: tieRankOptions(tb!, userId) } : {}),
           } : {}),
           ...(total !== undefined ? { totalMismatch: total } : {}),
-          // 欠席で確定した卓を、欠席にされた本人がやり直せるか（次の卓に申告が入るまで。決勝・3位決定戦は開催日の当日中まで）。本人にだけ返す
-          ...(manual && m.status === "completed" && m.players.some((p) => p.lineUserId === userId && p.absent)
-            && !absenteeRedoBlocked(event, event.rounds, m.matchId) ? { canRedo: true } : {}),
+          // 欠席で確定した卓に、欠席にされた本人が「来ていた」と申請できるか（管理者が欠席にした人・申請がすでにある卓は不可）。本人にだけ返す
+          ...(manual && !m.redoRequest && !redoRequestBlocked(event, event.rounds, m, userId) ? { canRedo: true } : {}),
+          // 申請の中身。lineUserId は出さない（表示名と値だけ）。requestedAt は承認・却下に付けて送る（差し替えられた申請を承認させない）
+          ...(request ? { redoRequest: {
+            mine: request.lineUserId === userId, displayName: nameIn(request.lineUserId), requestedAt: request.requestedAt,
+            ...(request.points !== undefined ? { points: request.points } : {}),
+            ...(request.claim !== undefined ? { winnerName: nameIn(request.claim) } : {}),
+          } } : {}),
           // 麻雀: 選んだ着順が重なって選び直しになっている（2回目以降）。卓の全員に見せる
           ...(mahjong && tb ? { rankConflict: Object.values(tb.tiebreakLevel).some((l) => l >= 2) } : {}),
         };

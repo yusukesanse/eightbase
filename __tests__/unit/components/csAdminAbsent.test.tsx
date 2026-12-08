@@ -84,3 +84,11 @@ test("ビリヤード: 片方を欠席にすると勝者を選ばずに確定で
   fireEvent.click(save);
   await waitFor(() => expect(fixBody()).toEqual({ action: "editMatch", matchId: "F", absentUserIds: ["a"] }));
 });
+
+test("「来ていた」申請が出ている卓には、誰が申請中かを出す", async () => {
+  const event = ev(["a", "b", "c"], [{ points: 30, rank: 1 }, { points: 20, rank: 2 }, { rank: 3, absent: true, absentBy: "a" }], "completed");
+  event.rounds[0].matches[0].redoRequest = { lineUserId: "c", points: 99, requestedAt: "2099-12-01T03:00:00.000Z" };
+  mockList(event);
+  render(<SeasonPokerCsPage />);
+  expect(await screen.findByText("欠席の申請中（選手c）")).toBeInTheDocument();
+});

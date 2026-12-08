@@ -5,8 +5,10 @@ import { isProduction } from "@/lib/env";
 import { advanceCsRound, isRoundComplete, validateCsMatch } from "@/lib/mahjongCs";
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import { isManualCs } from "@/lib/mahjongCsEntry";
-import { absentTargetId, evaluateMahjongMatch, mahjongTotalMessage, markAbsent, rejoin, reportedIn, tieRankOptions, withPoints, withTiebreak } from "@/lib/gameCsMatch";
-import { isAbsenteeRedo, reopenForAbsentee, writeAbsentAudit } from "@/lib/gameCs/absent";
+import {
+  absentTargetId, evaluateMahjongMatch, mahjongTotalMessage, markAbsent, present, rejoin, reportedIn, sameTieGroup, tieRankOptions, withPoints, withTiebreak,
+} from "@/lib/gameCsMatch";
+import { applyRedo, isRedoAction, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
 import { MAHJONG_CS_RULES } from "@/lib/gameCsRules";
 import { MAHJONG_TABLE_TOTAL, type MahjongCsEvent, type MahjongCsMatch } from "@/types";
 
@@ -43,22 +45,24 @@ const std = (n: number, rank: number) => (STD[n] ?? STD[4])[rank - 1] ?? 0;
  *   （ポーカー・ダーツの追加勝負と同じ考え方）。持ち点だけの送信もここで 409 になる。
  * - それ以外: 持ち点だけ。着順は全員そろった時点で持ち点から付ける（送られた rank は使わない）。
  * - 来なかった人（持ち点の無い欠席者）が遅れて来て申告: 卓が着順選びの途中でも持ち点として入れ、欠席を外す（着順選びは最初から）。
- * - 着順を選ばずに欠席にされた人（持ち点のある欠席者）: 持ち点は書き直させない。自分の欠席を取り消してから着順を選ぶ。
+ * - 着順を選ばずに欠席にされた人（持ち点のある欠席者）: 持ち点は書き直させない。着順を選べば欠席が外れる。
  */
 function applyManualReport(
   match: MahjongCsMatch, userId: string, body: { points?: unknown; tieRank?: unknown; tiebreakRound?: unknown } | null, isDemo: boolean,
 ): { status: 400 | 409; error: string } | null {
   const me = match.players.find((p) => p.lineUserId === userId);
-  const absent = me?.absent === true;
-  if (absent && me.points != null) return { status: 409, error: "欠席を取り消してから申告してください" };
+  // 着順選びの途中の、持ち点のある欠席者は、欠席を外したうえで着順を選ぶ人として扱う
+  const pickBack = match.status === "tiebreak" && me?.absent === true && me.points != null;
+  const absent = me?.absent === true && !pickBack;
   if (match.status === "tiebreak" && !absent) {
-    const pre = evaluateMahjongMatch(match.players);
+    const back = pickBack ? match.players.map((p) => (p === me ? present(p) : p)) : match.players;
+    const pre = evaluateMahjongMatch(back);
     const level = pre.tiebreakLevel[userId];
     if (!level) return { status: 409, error: "着順を選ぶ対象ではありません" };
     if (body?.tiebreakRound !== level) return { status: 409, error: "画面が古くなっています。更新してください" };
     const tieRank = body?.tieRank;
     if (typeof tieRank !== "number" || !tieRankOptions(pre, userId).includes(tieRank)) return { status: 400, error: "着順が不正です" };
-    match.players = withTiebreak(match.players, userId, level, tieRank);
+    match.players = withTiebreak(back, userId, level, tieRank);
     return null;
   }
   const points = Number(body?.points);
@@ -103,8 +107,11 @@ export async function PATCH(req: NextRequest) {
     const auto = body?.auto === true;
     // 新方式だけ: { action: "absent", targetUserId | targetIndex, absent } で同卓の人が来ない人を欠席にできる
     const absentAction = body?.action === "absent";
+    // 新方式だけ: 欠席で確定した卓のやり直し＝申請（持ち点を添える）と、同卓の人の承認（src/lib/gameCs/absent.ts の applyRedo）
+    const redoAction = isRedoAction(body?.action) ? body.action : null;
     let absentTarget: string | undefined;
     let selfReturn = false;
+    let redoRequest: MahjongCsMatch["redoRequest"];
 
     const db = getDb();
     const ref = db.collection("mahjongCsEvents").doc(csEventId);
@@ -119,7 +126,7 @@ export async function PATCH(req: NextRequest) {
       }
       const isDemo = !!event.demoDummy && !isProduction();
 
-      let rounds = event.rounds ?? [];
+      let rounds = structuredClone(event.rounds ?? []);
       let roundIdx = -1;
       let matchIdx = -1;
       for (let i = 0; i < rounds.length; i++) {
@@ -137,8 +144,9 @@ export async function PATCH(req: NextRequest) {
         if (match.players.length < 4) return { status: 409 as const, error: "この卓はまだ全員そろっていません" };
       }
       absentTarget = absentAction ? absentTargetId(match.players, body) : undefined;
-      // 新方式だけ: 欠席で確定した卓を、欠席にされた本人がやり直す（終了した大会の決勝でも）
-      const redo = isManualCs(event) && !auto && isAbsenteeRedo(match, userId, body, absentTarget);
+      // 新方式だけ: 確定済み・終了済みの卓に触れるのは、欠席のやり直しの申請と承認だけ（終了した大会の決勝でも）
+      const redo = isManualCs(event) ? redoAction : null;
+      if (redoAction && !redo) return { status: 409 as const, error: "旧形式のCSでは申請できません" };
       if (isManualCs(event) && event.status === "finished" && !redo) return { status: 409 as const, error: "この大会は終了しています" };
       if (match.status === "completed" && !redo) return { status: 400 as const, error: "この試合は確定済みです" };
 
@@ -151,12 +159,27 @@ export async function PATCH(req: NextRequest) {
         && match.status !== expectedStatus) {
         return { status: 409 as const, error: "卓の状態が変わりました。画面を更新してください" };
       }
-      if (redo) {
-        const blocked = reopenForAbsentee(event, rounds, match);
-        if (blocked) return blocked;
-      }
 
-      if (auto) {
+      if (redo) {
+        const points = Number(body?.points);
+        if (body?.points !== undefined && (!Number.isInteger(points) || points % 100 !== 0 || points < -200000 || points > 200000)) {
+          return { status: 400 as const, error: "点数は100点単位の整数で入力してください" };
+        }
+        const out = applyRedo(event, rounds, match, userId, redo, body?.points !== undefined ? { points } : {}, body?.requestedAt, now);
+        if (out.status !== 200) return out;
+        redoRequest = out.request;
+        if (!out.approved) {
+          // 申請・取り下げ・却下: 申請を書くだけ。卓・勝ち上がり・優勝は動かさない
+          tx.update(ref, { rounds, updatedAt: now });
+          return { status: 200 as const, completed: match.status === "completed", waiting: false, mismatch: false, error: undefined,
+            matchStatus: match.status, eventStatus: event.status };
+        }
+        // 承認: 申請者の欠席を外して持ち点を入れる。持ち点のある人（着順を選ばずに欠席にされた）は持ち点をそのままに着順選びへ戻す
+        const who = out.request.lineUserId;
+        match.players = out.request.points !== undefined
+          ? rejoin(match.players, who, out.request.points)
+          : match.players.map((p) => (p.lineUserId === who ? present(p) : p));
+      } else if (auto) {
         // DEV-ONLY: デモの全ダミー卓を自動確定（並び順に順位・標準点）。
         if (!isDemo) return { status: 403 as const, error: "この操作はデモCSでのみ利用できます" };
         match.players = match.players.map((p, i) => ({ ...p, rank: i + 1, points: std(n, i + 1) }));
@@ -164,14 +187,17 @@ export async function PATCH(req: NextRequest) {
         if (!iAmIn) return { status: 403 as const, error: "自分が参加していない卓は申告できません" };
         if (absentAction) {
           // 来ない人を欠席にする／取り消す（押す人は申告済みであること）。このあとの判定は申告と同じ
+          const pre = evaluateMahjongMatch(match.players);
           const marked = markAbsent(match.players, userId, absentTarget, body.absent !== false,
-            reportedIn(evaluateMahjongMatch(match.players)), true, match.status === "tiebreak");
+            reportedIn(pre), true, match.status === "tiebreak", { returnedIds: match.returnedIds, sameGroup: sameTieGroup(pre) });
           if (!marked.ok) return { status: marked.status, error: marked.error };
           match.players = marked.players;
         } else {
           selfReturn = match.players.some((p) => p.lineUserId === userId && p.absent);
           const rejected = applyManualReport(match, userId, body, isDemo);
           if (rejected) return rejected;
+          // 欠席から申告で戻った人は、この卓でほかの人を欠席にできない
+          if (selfReturn) match.returnedIds = [...(match.returnedIds ?? []), userId];
         }
       } else {
         // 旧方式の自己申告: 自分の点数＋順位のみ。同卓者であること必須（他人の結果は操作不可）。
@@ -279,6 +305,7 @@ export async function PATCH(req: NextRequest) {
     }
     // 欠席にされた本人が申告して欠席を外した（確定済みの結果を覆すこともある）ので、本人の操作として残す
     if (selfReturn) await writeAbsentAudit(MAHJONG_CS_RULES, userId, csEventId, matchId, userId, false);
+    if (redoAction && redoRequest) await writeRedoAudit(MAHJONG_CS_RULES, userId, csEventId, matchId, redoAction, redoRequest);
     return NextResponse.json({
       success: true,
       completed: result.completed,
