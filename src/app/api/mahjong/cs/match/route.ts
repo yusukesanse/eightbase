@@ -64,12 +64,13 @@ function applyManualReport(
   }
   match.players = match.players.map((p) => (p.lineUserId === userId ? { ...present(p), points } : p));
   if (isDemo && match.players.length === 4) {
-    // DEV-ONLY デモ補完: 自分の申告値はそのまま、同卓のダミーへ残りを重ならないよう配る（合計100,000）
+    // DEV-ONLY デモ補完: 自分の申告値はそのまま、同卓のダミーへ残りを重ならないよう配る（合計100,000）。
+    // 3人の値は d を変えると全部動く。自分の値と重なる d は高々3つなので、5通り試せば必ず見つかる（必ず終わる）
     const rest = MAHJONG_TABLE_TOTAL - points;
     const base = Math.floor(rest / 300) * 100;
-    for (let d = 1000; ; d += 100) {
-      const others = [base + d, base, rest - 2 * base - d];
-      if (new Set([points, ...others]).size < 4) continue; // d を広げればいずれ4人とも別の値になる
+    for (let d = 1000; d <= 1400; d += 100) {
+      const others = [base + 2 * d, base + d, rest - 2 * base - 3 * d];
+      if (others.includes(points)) continue;
       let i = 0;
       match.players = match.players.map((p) => (p.lineUserId === userId ? p : { ...p, points: others[i++] }));
       break;

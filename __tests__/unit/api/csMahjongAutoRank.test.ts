@@ -148,3 +148,14 @@ test("申告済みの人には自分の前回の値がDTOで返る（「申告�
   await send("a", { points: 32000 });
   expect(dto(db, "a").players.find((p) => p.isMe)?.points).toBe(32000);
 });
+
+test.each([25000, 0, 100000, 26000, 24000, -1200, 33300])("デモの補完: 自分が %i 点でも止まらず、4人とも別の値で合計100,000点になる", async (points) => {
+  const db = seed();
+  db._set("mahjongCsEvents", "cs1", { ...db._get("mahjongCsEvents", "cs1"), demoDummy: true });
+  const res = await send("a", { points });
+  expect(await res.json()).toMatchObject({ completed: true });
+  const pts = match(db).players.map((p) => p.points as number);
+  expect(match(db).players.find((p) => p.lineUserId === "a")?.points).toBe(points);
+  expect(new Set(pts).size).toBe(4);
+  expect(pts.reduce((s, x) => s + x, 0)).toBe(100000);
+});
