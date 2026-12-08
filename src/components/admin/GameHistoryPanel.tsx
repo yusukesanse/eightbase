@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import type { HistoryGame, HistoryRecord } from "@/lib/adminGameHistory";
 
@@ -23,45 +23,67 @@ const WORDS: Record<HistoryGame, { value: string; total: string }> = {
   poker: { value: "チップ", total: "合計チップ" },
 };
 
+interface DaySummary { eventDate: string; participantCount: number }
+
 const API = "/api/admin/games/history";
+const FAILED = "読み込めませんでした。通信の状態を確かめて、もう一度お試しください。";
+
+/** GET して JSON を返す。失敗（通信エラー・200以外）は理由の文を返す（黙って空にしない）。 */
+async function read<T>(url: string): Promise<{ data: T; error?: undefined } | { error: string }> {
+  try {
+    const res = await fetch(url, { credentials: "same-origin" });
+    const body = await res.json().catch(() => null);
+    return res.ok && body ? { data: body as T } : { error: body?.error ?? FAILED };
+  } catch {
+    return { error: FAILED };
+  }
+}
 const th = "px-3 py-2 text-left text-[11px] text-[#231714]/85";
 const td = "px-3 py-2";
 const input = "w-28 rounded-lg border border-[#231714]/20 px-2 py-1 text-sm tabular-nums";
 
 export default function GameHistoryPanel({ gameCategory, onSaved }: { gameCategory: HistoryGame; onSaved?: () => void }) {
   const { seasonId } = useParams<{ seasonId: string }>();
-  const [days, setDays] = useState<{ eventDate: string; participantCount: number }[] | null>(null);
+  const [days, setDays] = useState<DaySummary[] | null>(null);
+  const [daysError, setDaysError] = useState<string | null>(null);
   const [date, setDate] = useState<string | null>(null);
   const [detail, setDetail] = useState<DayDetail | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  // 最後に押した日。応答が前後したとき、これと違う日の応答は捨てる（古い日の記録を出さない）。
+  const latest = useRef<string | null>(null);
   const base = `${API}?gameCategory=${gameCategory}&seasonId=${seasonId}`;
 
-  useEffect(() => {
-    fetch(base, { credentials: "same-origin" })
-      .then((r) => r.json())
-      .then((d) => setDays(d.days ?? []))
-      .catch(() => setDays([]));
+  const loadDays = useCallback(async () => {
+    setDaysError(null);
+    setDays(null);
+    const r = await read<{ days?: DaySummary[] }>(base);
+    if (r.error !== undefined) setDaysError(r.error);
+    else setDays(r.data.days ?? []);
   }, [base]);
+  useEffect(() => { loadDays(); }, [loadDays]);
 
   const loadDetail = useCallback(
-    (eventDate: string) =>
-      fetch(`${base}&eventDate=${eventDate}`, { credentials: "same-origin" })
-        .then((r) => r.json())
-        .then((d) => setDetail(d.day ?? null))
-        .catch(() => setDetail(null)),
+    async (eventDate: string) => {
+      const r = await read<{ day?: DayDetail }>(`${base}&eventDate=${eventDate}`);
+      if (latest.current !== eventDate) return;
+      if (r.error !== undefined || !r.data.day) setDetailError(r.error ?? FAILED);
+      else setDetail(r.data.day);
+    },
     [base]
   );
 
   const select = (eventDate: string) => {
+    latest.current = eventDate;
     setDate(eventDate);
     setDetail(null);
+    setDetailError(null);
     loadDetail(eventDate);
   };
 
   /**
    * 1試合を保存する。失敗したら理由を返す（成功は null）。
-   * ⚠️ 保存先は「最後に押した日（date）」ではなく**画面に出ている日（detail.eventDate）**。
-   * 日付を続けて押して応答が前後すると、この2つは食い違う。種目名や試合番号は日をまたいで同じなので、
-   * date を使うと別の日の点数を書き換えてしまう。
+   * ⚠️ 保存先は**画面に出ている日（detail.eventDate）**。種目名や試合番号は日をまたいで同じなので、
+   * 違う日を送ると別の日の点数を書き換えてしまう。保存後の取り直しも、その間に別の日を押していたら捨てる。
    */
   const save = async (edit: object): Promise<string | null> => {
     const eventDate = detail?.eventDate;
@@ -87,7 +109,9 @@ export default function GameHistoryPanel({ gameCategory, onSaved }: { gameCatego
         終了した開催日を選ぶと、その日の対戦の記録が出ます。点数の付け間違いは「直す」で1試合ずつ直せます。
       </p>
 
-      {days === null ? (
+      {daysError ? (
+        <LoadError message={daysError} onRetry={loadDays} />
+      ) : days === null ? (
         <div className="py-6 text-sm text-[#231714]/80">読み込み中…</div>
       ) : days.length === 0 ? (
         <div className="bg-white rounded-xl border border-[#231714]/10 p-8 text-center text-sm text-[#231714]/80">
@@ -112,7 +136,8 @@ export default function GameHistoryPanel({ gameCategory, onSaved }: { gameCatego
         </div>
       )}
 
-      {date && !detail && <div className="py-6 text-sm text-[#231714]/80">読み込み中…</div>}
+      {date && detailError && <LoadError message={detailError} onRetry={() => select(date)} />}
+      {date && !detail && !detailError && <div className="py-6 text-sm text-[#231714]/80">読み込み中…</div>}
 
       {detail && (
         <div className="flex flex-col gap-5">
@@ -145,6 +170,17 @@ export default function GameHistoryPanel({ gameCategory, onSaved }: { gameCatego
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 bg-white rounded-xl border border-[#c0563c]/40 p-4">
+      <p role="alert" className="text-sm font-bold text-[#c0563c]">{message}</p>
+      <button type="button" onClick={onRetry} className="rounded-lg border border-[#231714]/20 px-3 py-1 text-sm font-bold text-[#231714]">
+        再読み込み
+      </button>
     </div>
   );
 }

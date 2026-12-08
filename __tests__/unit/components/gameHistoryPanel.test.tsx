@@ -138,31 +138,65 @@ describe("履歴", () => {
     expect(within(card).getByLabelText("選手aのスコア")).toBeInTheDocument();
   });
 
-  // 日付を続けて押し、先に押した日の応答が後から届いても、画面に出ている日へ保存する（別の日を書き換えない）。
-  test("保存先は、最後に押した日ではなく表示中の日", async () => {
+  // 日付を続けて押して応答が前後しても、最後に押した日の記録だけを出す（古い応答は捨てる）。
+  test("先に押した日の応答が後から届いても捨てて、最後に押した日を出し、その日へ保存する", async () => {
     const inner = global.fetch as jest.Mock;
-    let releaseOld: () => void = () => {};
+    const release: Record<string, () => void> = {};
     global.fetch = jest.fn(async (url: string, options?: RequestInit) => {
-      const u = String(url);
-      const day = (eventDate: string) => ({ ok: true, status: 200, json: async () => ({ day: { eventDate, finishedAt: "x", records: DETAIL.darts, totals: [] } }) });
-      if (!options?.method && u.endsWith("eventDate=2026-12-01")) {
-        await new Promise<void>((resolve) => { releaseOld = resolve; });
-        return day("2026-12-01");
-      }
-      // 後から押した日は、先に押した日の応答が届くまで返ってこない。
-      if (!options?.method && u.endsWith("eventDate=2026-11-17")) return new Promise(() => {});
-      return inner(url, options);
+      const eventDate = /eventDate=(.+)$/.exec(String(url))?.[1];
+      if (options?.method || !eventDate) return inner(url, options);
+      await new Promise<void>((resolve) => { release[eventDate] = resolve; });
+      return { ok: true, status: 200, json: async () => ({ day: { eventDate, finishedAt: "x", records: DETAIL.darts, totals: [] } }) };
     }) as jest.Mock;
     render(<SeasonRankingPage />);
     fireEvent.click(await screen.findByRole("button", { name: /2026-12-01/ }));
     fireEvent.click(screen.getByRole("button", { name: /2026-11-17/ }));
-    releaseOld();
+    await waitFor(() => expect(Object.keys(release)).toHaveLength(2));
+
+    release["2026-12-01"]();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("カウントアップ")).toBeNull();
+    expect(screen.getByText("読み込み中…")).toBeInTheDocument();
+
+    release["2026-11-17"]();
     const card = (await screen.findByText("カウントアップ")).closest("section")!;
-    const shown = screen.getByRole("heading", { name: /の合計/ }).textContent!.slice(0, 10);
+    expect(screen.getByRole("heading", { name: "2026-11-17 の合計" })).toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: "直す" }));
     fireEvent.change(within(card).getByLabelText("選手aのスコア"), { target: { value: "450" } });
     fireEvent.click(within(card).getByRole("button", { name: "保存" }));
-    await waitFor(() => expect(patchBody()?.eventDate).toBe(shown));
+    await waitFor(() => expect(patchBody()?.eventDate).toBe("2026-11-17"));
+  });
+
+  test("一覧の読み込みに失敗したら、理由と「再読み込み」が出て、押すと取り直す", async () => {
+    const inner = global.fetch as jest.Mock;
+    let broken = true;
+    global.fetch = jest.fn(async (url: string, options?: RequestInit) => {
+      if (broken && /games\/history\?[^&]+&seasonId=s1$/.test(String(url))) return { ok: false, status: 500, json: async () => ({ error: "取得に失敗しました" }) };
+      return inner(url, options);
+    }) as jest.Mock;
+    render(<SeasonRankingPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("取得に失敗しました");
+    expect(screen.queryByText("終了した開催日はまだありません")).toBeNull();
+    broken = false;
+    fireEvent.click(screen.getByRole("button", { name: "再読み込み" }));
+    expect(await screen.findByRole("button", { name: /2026-12-01/ })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("その日の記録の読み込みに失敗したら、「読み込み中…」のままにせず、理由と「再読み込み」が出る", async () => {
+    const inner = global.fetch as jest.Mock;
+    let broken = true;
+    global.fetch = jest.fn(async (url: string, options?: RequestInit) => {
+      if (broken && !options?.method && String(url).includes("eventDate=")) throw new Error("network");
+      return inner(url, options);
+    }) as jest.Mock;
+    render(<SeasonRankingPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /2026-12-01/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("読み込めませんでした");
+    expect(screen.queryByText("読み込み中…")).toBeNull();
+    broken = false;
+    fireEvent.click(screen.getByRole("button", { name: "再読み込み" }));
+    expect(await screen.findByText("カウントアップ")).toBeInTheDocument();
   });
 
   test("ビリヤード: 勝者と敗者の玉数を直して送る", async () => {
