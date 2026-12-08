@@ -91,10 +91,13 @@ test("編成に戻すと closed になり、結果と表彰が消える", async 
   expect(db._get("pokerCsEvents", "cs1")).toMatchObject({ status: "closed", rounds: [] });
 });
 
-test("キャンバスの卓は6名まで（7名は 400）", async () => {
+test("キャンバスの卓は8名まで（9名は 400）", async () => {
   const db = makeCsDb(); seedRunning(db); (getDb as jest.Mock).mockReturnValue(db);
-  db._set("pokerCsEvents", "cs1", { ...db._get("pokerCsEvents", "cs1"), status: "closed", rounds: [] });
-  const canvas = { tables: [{ id: "F", x: 0, y: 0, advanceCount: 1, to: null, playerIds: ["a", "b", "c", "d", "e", "f", "g"] }] };
+  db._set("pokerCsEvents", "cs1", { ...db._get("pokerCsEvents", "cs1"), status: "closed", rounds: [],
+    entrants: "abcdefghi".split("").map((id, i) => ({ lineUserId: id, displayName: id, rank: i + 1, seed: false })) });
+  const canvas = { tables: [{ id: "F", x: 0, y: 0, advanceCount: 1, to: null, playerIds: ["a", "b", "c", "d", "e", "f", "g", "h"] }] };
+  expect((await PATCH(body({ action: "saveBracket", seedUserIds: [], canvas }), ctx())).status).toBe(200);
+  canvas.tables[0].playerIds.push("i");
   const res = await PATCH(body({ action: "saveBracket", seedUserIds: [], canvas }), ctx());
   expect(res.status).toBe(400);
 });

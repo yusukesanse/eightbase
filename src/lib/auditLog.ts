@@ -31,6 +31,11 @@ export type AuditEventType =
   | "cs.entryClosed" // CS参加受付の締切・キャンセル待ちの繰り上げ
   | "cs.generated" // CS予選の自動生成（確定日到来・システム）
   | "cs.matchEdited" // CS試合結果の管理者修正
+  | "cs.playerAbsent" // CS当日、同卓の人が来ない人を欠席にした（actor＝押した人）
+  | "cs.playerAbsentCleared" // CSの欠席の取り消し
+  | "cs.absentRedoRequested" // 欠席で確定した卓に、欠席にされた本人が「来ていた」と申請（取り下げは meta.withdrawn）
+  | "cs.absentRedoApproved" // 同卓の人が申請を承認（卓を評価し直す）
+  | "cs.absentRedoRejected" // 同卓の人が申請を却下
   | "cs.reset" // CSブラケットの管理者リセット
   | "score.adminEdited" // 管理者が終了した開催日の1試合の点数を直した（ダーツ/ビリヤード/ポーカーの履歴タブ。前後の値は meta）
   | "table.completed" // 卓の集計確定（利用者申告が揃った）

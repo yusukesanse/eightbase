@@ -33,11 +33,11 @@ export interface GameCsRules {
 
 export const MAHJONG_CS_RULES: GameCsRules = {
   game: "mahjong", collection: "mahjongCsEvents", minSeats: 4, maxSeats: 4, maxAdvance: 3,
-  tierLabels: ["M1", "M2", "M3"], scoreLabel: "持ち点", tiebreakLabel: "", unit: "点", reportLabel: "最終持ち点", writesPodium: false,
+  tierLabels: ["M1", "M2", "M3"], scoreLabel: "持ち点", tiebreakLabel: "着順決め", unit: "点", reportLabel: "最終持ち点", writesPodium: false,
 };
 
 export const POKER_CS_RULES: GameCsRules = {
-  game: "poker", collection: "pokerCsEvents", minSeats: 2, maxSeats: 6, maxAdvance: 3,
+  game: "poker", collection: "pokerCsEvents", minSeats: 2, maxSeats: 8, maxAdvance: 3,
   tierLabels: ["P1", "P2", "P3"], scoreLabel: "チップ", tiebreakLabel: "追加ハンド",
   unit: "チップ", reportLabel: "終了時のチップ", writesPodium: true,
 };

@@ -74,16 +74,18 @@ test("自分だけ申告した間は「相手の申告待ち」と出て、出�
   render(<MahjongCsView game="billiards" />);
   const card = await myTable();
   expect(within(card).getByText("申告済み・相手の申告待ち")).toBeInTheDocument();
+  expect(within(card).getByText("あなたの申告: 自分の勝ち")).toBeInTheDocument();
   expect(within(card).getByRole("button", { name: "申告を修正" })).toBeInTheDocument();
   expect(within(card).getByText("まだ申告していません")).toBeInTheDocument();
 });
 
-test("申告が食い違った卓は「確認待ち」と出し、管理者が確認することを伝える。出し直しもできる", async () => {
+test("申告が食い違った卓は「確認待ち」と出し、2人で確かめて出し直すよう伝える。自分の申告も出す", async () => {
   mockGet(event([match({ status: "disputed", myClaim: "me", players: [player("自分", true, null, true), player("相手", false, null, true)] })]));
   render(<MahjongCsView game="billiards" />);
   const card = await myTable();
   expect(within(card).getByText("確認待ち")).toBeInTheDocument();
-  expect(within(card).getByText("申告が食い違っています。管理者が確認します")).toBeInTheDocument();
+  expect(within(card).getByText("申告が食い違っています。2人で確かめて、どちらかが出し直してください")).toBeInTheDocument();
+  expect(within(card).getByText("あなたの申告: 自分の勝ち")).toBeInTheDocument();
   fireEvent.click(within(card).getByRole("button", { name: "申告を出し直す" }));
   fireEvent.click(screen.getByRole("button", { name: "相手" }));
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
@@ -177,4 +179,20 @@ test("準決勝の敗者は、3位決定戦へ進む卓なら確定後の行に�
   expect(within(loser).getByText("3位決定戦へ")).toBeInTheDocument();
   const winnerRow = within(panel).getByText("自分").closest("[data-cs-row]") as HTMLElement;
   expect(within(winnerRow).queryByText("3位決定戦へ")).toBeNull();
+});
+
+test("相手の勝ちで申告した間は「あなたの申告: 相手の勝ち」。未申告のときは出さない", async () => {
+  mockGet(event([match({ myClaim: "opponent", players: [player("自分", true, null, true), player("相手")] })]));
+  const { unmount } = render(<MahjongCsView game="billiards" />);
+  expect(within(await myTable()).getByText("あなたの申告: 相手の勝ち")).toBeInTheDocument();
+  unmount();
+  mockGet(event());
+  render(<MahjongCsView game="billiards" />);
+  expect(within(await myTable()).queryByText(/あなたの申告/)).toBeNull();
+});
+
+test("開催日を「開催日 12月1日（火）」の形で出す", async () => {
+  mockGet(event());
+  render(<MahjongCsView game="billiards" />);
+  expect(await screen.findByText("開催日 12月1日（火）")).toBeInTheDocument();
 });

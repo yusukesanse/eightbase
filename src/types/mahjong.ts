@@ -361,8 +361,12 @@ export interface MahjongCsMatchPlayer {
   pictureUrl?: string;
   points: number | null;
   rank: number | null;
-  /** 同点の追加勝負の値（1回目・2回目…）。麻雀は使わない */
+  /** 同点の追加勝負の値（1回目・2回目…）。麻雀（新方式）は同点の人が選んだ着順 */
   tiebreakPoints?: number[];
+  /** 欠席（同卓の人が押す）。その卓で最下位になり、値が無くても卓の確定を妨げない */
+  absent?: boolean;
+  /** 欠席を押した人の lineUserId。欠席のまま勝ち上がって次の卓でも欠席になった人は "carried" */
+  absentBy?: string;
 }
 
 /** CSの1試合（1卓=1半荘） */
@@ -375,6 +379,19 @@ export interface MahjongCsMatch {
   advanceCount?: number;   // 未設定ならラウンドの値を使う
   /** 勝者の申告（申告者の lineUserId → 勝ったと申告した人）。ビリヤードだけ */
   claims?: Record<string, string>;
+  /**
+   * 欠席で確定した卓の「来ていた」申請（卓に1件）。同卓の欠席でなかった人が承認するまで、卓・勝ち上がりは動かない。
+   * points＝申請の値（点数の種目・麻雀）、claim＝勝ったと申請した人の lineUserId（ビリヤード）。
+   */
+  redoRequest?: {
+    lineUserId: string; points?: number; claim?: string; requestedAt: string;
+    /** 結果で外れる人が複数いて全員の承認が要るとき、承認し終えた人 */
+    approvedBy?: string[];
+  };
+  /** 確定前に申告で欠席から戻った人。この卓ではほかの人を欠席にできない */
+  returnedIds?: string[];
+  /** 承認でやり直した卓の印（管理者が直すまで残る）。この卓で欠席にできるのは lineUserId（戻った人）だけで、押せるのは by（承認した人）だけ */
+  redoApproved?: { lineUserId: string; by: string[] };
 }
 
 /** CSの1ラウンド（予選/準決/決勝） */

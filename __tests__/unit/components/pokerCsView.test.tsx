@@ -40,6 +40,7 @@ test("申告はチップだけを入れ、確認をはさんでから /api/poker
   fireEvent.change(screen.getByLabelText("終了時のチップ"), { target: { value: "12000" } });
   fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
   expect(screen.getByText("12,000チップで申告します。よろしいですか？")).toBeInTheDocument();
+  expect(screen.getByText("卓の全員が入れた時点で確定し、そのあとは直せません。")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/poker/cs/match", expect.objectContaining({
     method: "PATCH", body: JSON.stringify({ csEventId: "cs1", matchId: "F", points: 12000, expectedStatus: "reporting" }),
@@ -73,6 +74,7 @@ test("追加ハンドの対象のときだけ「追加ハンドを申告」が�
   const ev = event();
   firstMatch(ev).status = "tiebreak";
   firstMatch(ev).tiebreakMine = true;
+  (firstMatch(ev) as { tiebreakRound?: number }).tiebreakRound = 2;
   firstMatch(ev).players = [player("自分", true, 100), player("相手1", false, 100), player("相手2", false, 10)];
   mockGet(ev);
   render(<MahjongCsView game="poker" />);
@@ -83,7 +85,8 @@ test("追加ハンドの対象のときだけ「追加ハンドを申告」が�
   expect(screen.getByText("追加ハンドの300チップで申告します。よろしいですか？")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/poker/cs/match", expect.objectContaining({
-    method: "PATCH", body: JSON.stringify({ csEventId: "cs1", matchId: "F", points: 300, expectedStatus: "tiebreak" }),
+    method: "PATCH", // 回番号（サーバーが返した今の回）を付ける。古い画面からの送信をサーバーが 409 にできるように
+    body: JSON.stringify({ csEventId: "cs1", matchId: "F", points: 300, expectedStatus: "tiebreak", tiebreakRound: 2 }),
   })));
 });
 
@@ -187,4 +190,15 @@ test("409 のあとに出たエラー文は、次の取り直しが成功した�
   // 画面復帰で useAutoRefresh が即 load する（15秒のポーリングと同じ経路）
   fireEvent.focus(window);
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+test("8人卓でも全員の行が出て、申告ボタンが出る", async () => {
+  const ev = event();
+  firstMatch(ev).players = [player("自分", true), ...Array.from({ length: 7 }, (_, i) => player(`相手${i + 1}`))];
+  mockGet(ev);
+  render(<MahjongCsView game="poker" />);
+  const mine = await screen.findByRole("region", { name: "あなたの卓" });
+  expect(mine.querySelectorAll("[data-cs-row]")).toHaveLength(8);
+  expect(within(mine).getByText("相手7")).toBeInTheDocument();
+  expect(within(mine).getByRole("button", { name: "結果を申告" })).toBeInTheDocument();
 });
