@@ -222,7 +222,7 @@ export function markAbsent(
   }
   if (target === actor) return { ok: false, status: 400, error: "自分を欠席にはできません" };
   if (actor.absent) return { ok: false, status: 409, error: "欠席の人は操作できません。先に自分の結果を申告してください" };
-  if (extra.returnedIds?.includes(actorId)) return { ok: false, status: 409, error: "欠席から戻った人は、この卓でほかの人を欠席にできません" };
+  if (extra.returnedIds?.includes(actorId)) return { ok: false, status: 409, error: "欠席から戻った人と、その承認をした人は、この卓でほかの人を欠席にできません" };
   if (mustReport && !reported(actor)) return { ok: false, status: 409, error: "自分の結果を申告してから操作してください" };
   if (reported(target)) return { ok: false, status: 409, error: "申告済みの人は欠席にできません" };
   if (target.absent) return { ok: false, status: 409, error: "この人はすでに欠席になっています" };

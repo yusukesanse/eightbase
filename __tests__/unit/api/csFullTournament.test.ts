@@ -1082,6 +1082,21 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       expect((await absent(mahjong, "a3", "A", "a2")).status).toBeGreaterThanOrEqual(400);
     });
 
+    test("3回目 Important-1(b) 麻雀: 承認で着順選びに戻った卓で、承認した人も戻った人も相手を欠席にできない", async () => {
+      const db = await start(mahjong);
+      for (const [i, id] of ["a1", "a2", "a3"].entries()) await ok(mahjong, id, "A", { points: [40000, 25000, 10000][i] });
+      await absentOk(mahjong, "a1", "A", "a4");
+      // a4 が a2 と同じ 25000 点で戻る（合計10万点）。通過を失いうる a2 が承認 → 着順選びへ
+      await redoOk(mahjong, "a4", "A", "redoRequest", { points: 25000 });
+      await redoOk(mahjong, "a2", "A", "redoApprove", { requestedAt: requestedAt(db, mahjong, "A") });
+      expect(match(db, mahjong, "A").status).toBe("tiebreak");
+      for (const [actor, target] of [["a2", "a4"], ["a4", "a2"]]) {
+        const res = await absent(mahjong, actor, "A", target);
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe("欠席から戻った人と、その承認をした人は、この卓でほかの人を欠席にできません");
+      }
+    });
+
     test("3回目 Important-1(b) ポーカー: 承認で追加ハンドに戻った卓で、承認した人も戻った人も相手を欠席にできない", async () => {
       const db = await start(poker);
       await ok(poker, "p1", "P", { points: 100 });
@@ -1174,6 +1189,22 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
         expect(pubMatch(db, darts, "y1", "F").redoRequest).toMatchObject({ approved: false });
         await redoOk(darts, "y1", "F", "redoApprove", { requestedAt: at });
         expect(ev(db, darts)).toMatchObject({ status: "finished", championId: "x1", podium: { gold: "x1", silver: "y2", bronze: "x2" } });
+      });
+
+      test("決勝の欠席者は表彰に載らないので「下がる人」に数えない（欠席者が2人いる決勝でも申請できる）", async () => {
+        const db = await start(darts);
+        await reportAll(darts, "X", ["x1", "x2", "x3"], (i) => ({ points: (3 - i) * 100 }));
+        await ok(darts, "y1", "Y", { points: 100 });
+        await ok(darts, "y2", "Y", { points: 50 });
+        await absentOk(darts, "y1", "Y", "y3");
+        await ok(darts, "x1", "F", { points: 30 });
+        await ok(darts, "x2", "F", { points: 20 });
+        await absentOk(darts, "x1", "F", "y1");
+        expect((await absentOk(darts, "x1", "F", "y2")).eventStatus).toBe("finished");
+        // y2 が 5 で戻ると、欠席の y1 は 3位→4位に下がるが、y1 はもともと表彰に載っていない
+        await redoOk(darts, "y2", "F", "redoRequest", { points: 5 });
+        await redoOk(darts, "x2", "F", "redoApprove", { requestedAt: requestedAt(db, darts, "F") });
+        expect(ev(db, darts)).toMatchObject({ status: "finished", podium: { gold: "x1", silver: "x2", bronze: "y2" } });
       });
 
       test("外れる人が欠席で承認できないときは、申請を受け付けない", async () => {
