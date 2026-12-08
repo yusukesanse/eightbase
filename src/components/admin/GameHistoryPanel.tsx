@@ -63,11 +63,14 @@ export default function GameHistoryPanel({ gameCategory, onSaved }: { gameCatego
   useEffect(() => { loadDays(); }, [loadDays]);
 
   const loadDetail = useCallback(
-    async (eventDate: string) => {
+    // failMessage: 失敗したときに出す文（保存後の取り直し用）。失敗したら古い記録は消す（直す前の数字を残さない）。
+    async (eventDate: string, failMessage?: string) => {
       const r = await read<{ day?: DayDetail }>(`${base}&eventDate=${eventDate}`);
       if (latest.current !== eventDate) return;
-      if (r.error !== undefined || !r.data.day) setDetailError(r.error ?? FAILED);
-      else setDetail(r.data.day);
+      if (r.error !== undefined || !r.data.day) {
+        setDetail(null);
+        setDetailError(failMessage ?? r.error ?? FAILED);
+      } else setDetail(r.data.day);
     },
     [base]
   );
@@ -95,7 +98,7 @@ export default function GameHistoryPanel({ gameCategory, onSaved }: { gameCatego
       body: JSON.stringify({ gameCategory, seasonId, eventDate, edit }),
     }).catch(() => null);
     if (!res?.ok) return (await res?.json().catch(() => null))?.error ?? "保存に失敗しました";
-    await loadDetail(eventDate);
+    await loadDetail(eventDate, "保存はできました。表示の更新に失敗しました。");
     onSaved?.();
     return null;
   };

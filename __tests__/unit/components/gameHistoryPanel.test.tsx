@@ -199,6 +199,24 @@ describe("履歴", () => {
     expect(await screen.findByText("カウントアップ")).toBeInTheDocument();
   });
 
+  test("保存後の取り直しだけ失敗したら、「保存はできました」と出し、古い記録は消す", async () => {
+    const inner = global.fetch as jest.Mock;
+    let saved = false;
+    global.fetch = jest.fn(async (url: string, options?: RequestInit) => {
+      if (options?.method === "PATCH") saved = true;
+      else if (saved && String(url).includes("eventDate=")) return { ok: false, status: 500, json: async () => ({ error: "取得に失敗しました" }) };
+      return inner(url, options);
+    }) as jest.Mock;
+    const card = await openDay();
+    fireEvent.click(within(card).getByRole("button", { name: "直す" }));
+    fireEvent.change(within(card).getByLabelText("選手aのスコア"), { target: { value: "450" } });
+    fireEvent.click(within(card).getByRole("button", { name: "保存" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("保存はできました。表示の更新に失敗しました");
+    expect(screen.queryByText("カウントアップ")).toBeNull();
+    expect(screen.queryByText("21.5")).toBeNull();
+    expect(screen.getByRole("button", { name: "再読み込み" })).toBeInTheDocument();
+  });
+
   test("ビリヤード: 勝者と敗者の玉数を直して送る", async () => {
     game = "billiards";
     const card = await openDay();

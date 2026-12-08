@@ -138,13 +138,13 @@ export interface HistoryRecord {
 }
 
 interface Member { lineUserId: string; displayName: string; pictureUrl?: string }
-const nameOf = (day: { participants: Member[] }) => {
+type NameOf = (id: string) => string;
+const nameOf = (day: { participants: Member[] }): NameOf => {
   const byId = new Map(day.participants.map((p) => [p.lineUserId, p.displayName]));
   return (id: string) => byId.get(id) || "ユーザー";
 };
 
-function dartsRecords(day: DartsDayState): HistoryRecord[] {
-  const name = nameOf(day);
+function dartsRecords(day: DartsDayState, name: NameOf): HistoryRecord[] {
   return day.events.map((ev) => {
     const results = computeDartsEventResults(day, ev);
     const rows =
@@ -158,8 +158,7 @@ function dartsRecords(day: DartsDayState): HistoryRecord[] {
   });
 }
 
-function billiardsRecords(day: BilliardsDayState): HistoryRecord[] {
-  const name = nameOf(day);
+function billiardsRecords(day: BilliardsDayState, name: NameOf): HistoryRecord[] {
   return (day.matches ?? []).map((m, i) => ({
     id: m.matchId,
     label: `第${i + 1}試合`,
@@ -170,8 +169,7 @@ function billiardsRecords(day: BilliardsDayState): HistoryRecord[] {
   }));
 }
 
-function pokerRecords(day: PokerDayState): HistoryRecord[] {
-  const name = nameOf(day);
+function pokerRecords(day: PokerDayState, name: NameOf): HistoryRecord[] {
   return day.games
     .filter((g) => g.status === "confirmed")
     .map((g) => {
@@ -220,7 +218,8 @@ interface GameDef<D> {
   apply: (day: D, edit: unknown) => ApplyResult<D>;
   /** 当日の「本日終了」と同じ純関数。再実装しない。 */
   scores: (day: D) => { lineUserId: string; totalScore: number; details: object }[];
-  records: (day: D) => HistoryRecord[];
+  /** day は順位・pt の計算に使う名簿。名前は name から引く（名簿を絞っても名前は出せるように別に渡す）。 */
+  records: (day: D, name: NameOf) => HistoryRecord[];
 }
 const GAMES = {
   darts: { apply: applyDartsEdit, scores: computeDartsDayScores, records: dartsRecords } satisfies GameDef<DartsDayState>,
@@ -263,7 +262,8 @@ export async function getHistoryDay(game: HistoryGame, seasonId: string, eventDa
       dayRank: Number(s.details?.dayRank) || 0,
     }))
     .sort((a, b) => a.dayRank - b.dayRank || a.displayName.localeCompare(b.displayName, "ja"));
-  const records = defOf(game).records(withFinishRoster(day, scoredIdsOf(scoreSnap.docs)));
+  // 順位・pt は絞った名簿で計算し、名前は絞る前の名簿から引く（昔のポーカーでずっとディーラーだった人には scores が無い）。
+  const records = defOf(game).records(withFinishRoster(day, scoredIdsOf(scoreSnap.docs)), name);
   return { eventDate, finishedAt: day.finishedAt ?? null, records, totals };
 }
 

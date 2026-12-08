@@ -367,6 +367,15 @@ describe("ポーカー: 終了の印が無い昔の日（2026-11-26 より前は
     expect((db.__get("pokerDayState", `${SEASON}_${OLD}`) as Data).finishedAt).toBeUndefined();
   });
 
+  // ディーラーがずっと同じ人だと、その人には scores が無い。名前は絞る前の名簿から引く。
+  test("全試合のディーラーが同じ人でも、詳細に「ディーラー: 名前」が出る", async () => {
+    use(makeDb());
+    seedLegacy(OLD, [game(1, "a", "confirmed", { b: 12000, c: 8000 })]);
+    const { day } = await (await GET(getReq({ gameCategory: "poker", seasonId: SEASON, eventDate: OLD }))).json();
+    expect(day.records[0].note).toBe("ディーラー: 選手a");
+    expect(day.records[0].rows.map((r: { name: string }) => r.name)).toEqual(["選手b", "選手c"]);
+  });
+
   test("複数試合ある日は、直した試合と直していない試合を合わせて計算し直す", async () => {
     use(makeDb());
     seedLegacy(OLD, [game(1, "a", "confirmed", { b: 12000, c: 8000 }), game(2, "b", "confirmed", { a: 5000, c: 15000 })]);
