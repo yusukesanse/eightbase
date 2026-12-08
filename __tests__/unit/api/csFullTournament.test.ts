@@ -1100,7 +1100,6 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       await redoOk(big, "p3", "P", "redoApprove", { requestedAt: requestedAt(db, big, "P") });
       expect(match(db, big, "P").status).toBe("tiebreak");
       await ok(big, "p4", "P", { points: 5, tiebreakRound: 1 });
-      await ok(big, "p3", "P", { points: 9, tiebreakRound: 1 });
       // 承認していない p4・戻った p8 は誰も欠席にできない。承認した p3 も、戻った人以外は欠席にできない
       for (const [actor, target] of [["p4", "p3"], ["p4", "p8"], ["p8", "p3"], ["p3", "p4"], ["p1", "p8"]]) {
         const res = await absent(big, actor, "P", target);
@@ -1108,6 +1107,7 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
         expect((await res.json()).error).toBe("承認でやり直した卓では、承認した人が、戻った人を欠席にすることだけできます");
       }
       // 戻った人が値を出さずに帰ったら、承認した人が欠席に戻せる（利用者だけで詰みが解ける）
+      await ok(big, "p3", "P", { points: 9, tiebreakRound: 1 });
       expect((await absentOk(big, "p3", "P", "p8")).status).toBe("completed");
       expect(playerIds(db, big, "F").sort()).toEqual(["p1", "p2", "p3", "s1", "s2", "s3", "s4"]);
       expect(JSON.stringify(pubMatch(db, big, "p4", "P"))).not.toContain("redoApproved");
