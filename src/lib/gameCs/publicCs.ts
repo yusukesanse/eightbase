@@ -111,6 +111,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
           } : {}),
           // 対象者だけ: 今の回の追加勝負の値を送ったか（送った後も相手がそろうまで tiebreak のまま＝画面で「相手待ち」を出す）
           ...(tiebreakMine ? {
+            // 今の回（1始まり）。画面は申告にこの番号を付ける
+            tiebreakRound: level!,
             tiebreakSubmitted: m.players.find((p) => p.lineUserId === userId)?.tiebreakPoints?.[level! - 1] != null,
           } : {}),
         };

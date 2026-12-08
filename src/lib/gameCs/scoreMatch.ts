@@ -70,6 +70,8 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
           const pre = evaluateScoreMatch(match.players, cuts);
           const level = pre.tiebreakLevel[userId];
           if (!level) return { status: 409 as const, error: `${rules.tiebreakLabel}の対象ではありません` };
+          // 回番号（1始まり）が今の回と違う＝古い画面からの送信。次の回の値として保存しない
+          if (body?.tiebreakRound !== level) return { status: 409 as const, error: "画面が古くなっています。更新してください" };
           match.players = withTiebreak(match.players, userId, level, points);
         } else {
           match.players = match.players.map((p) => (p.lineUserId === userId ? { ...p, points } : p));

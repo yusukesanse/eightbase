@@ -35,6 +35,8 @@ interface PubCsMatch {
   tiebreakMine?: boolean;
   /** 対象者だけ: 今の回の追加勝負の値を送ったか */
   tiebreakSubmitted?: boolean;
+  /** 対象者だけ: 今の回（1始まり）。申告に付けて送る */
+  tiebreakRound?: number;
 }
 interface PubCsRound { type: string; label: string; advanceCount: number; matches: PubCsMatch[] }
 interface PubCsEvent {
@@ -93,7 +95,7 @@ function defaultRoundIndex(rounds: PubCsRound[]) {
   return open >= 0 ? open : rounds.length - 1;
 }
 
-type ReportBody = { points?: number; rank?: number; winner?: "me" | "opponent"; auto?: boolean; expectedStatus?: PubCsMatch["status"] };
+type ReportBody = { points?: number; rank?: number; winner?: "me" | "opponent"; auto?: boolean; expectedStatus?: PubCsMatch["status"]; tiebreakRound?: number };
 
 /** 参加受付と公開トーナメントを表示する。game の既定は麻雀（呼び出し元を変えなくてよいように）。 */
 export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
@@ -738,7 +740,8 @@ function CsInputSheet({
   if (iAmIn && rules.game !== "mahjong") {
     return (
       <ChipsInputSheet match={match} rules={rules} advancement={advancement} busy={busy} error={error}
-        onClose={onClose} onReport={(points) => onReport({ points, expectedStatus: match.status })} />
+        onClose={onClose} onReport={(points) => onReport({ points, expectedStatus: match.status,
+          ...(match.status === "tiebreak" ? { tiebreakRound: match.tiebreakRound } : {}) })} />
     );
   }
 

@@ -68,9 +68,9 @@ test("境目の同点は追加ハンドを待ち、対象外の人は入れら�
   expect(json.status).toBe("tiebreak");
   expect(match(db, 0).status).toBe("tiebreak");
   expect((await send("c", { matchId: "P", points: 99 })).status).toBe(409);
-  await send("a", { matchId: "P", points: 3 });
+  await send("a", { matchId: "P", points: 3, tiebreakRound: 1 });
   expect(match(db, 0).status).toBe("tiebreak");
-  await send("b", { matchId: "P", points: 7 });
+  await send("b", { matchId: "P", points: 7, tiebreakRound: 1 });
   expect(match(db, 0).status).toBe("completed");
   expect(match(db, 1).players.map((p) => p.lineUserId).sort()).toEqual(["b", "d", "e"]);
 });
@@ -119,8 +119,8 @@ test("応答に同卓者の lineUserId を出さない（tiebreakIds・championI
   await send("b", { matchId: "P", points: 50 });
   const tie = await (await send("c", { matchId: "P", points: 10 })).json();
   expect(Object.keys(tie).sort()).toEqual(["eventStatus", "status", "success"]);
-  await send("a", { matchId: "P", points: 3 });
-  await send("b", { matchId: "P", points: 7 });
+  await send("a", { matchId: "P", points: 3, tiebreakRound: 1 });
+  await send("b", { matchId: "P", points: 7, tiebreakRound: 1 });
   for (const [id, pts] of [["b", 5], ["d", 9]] as const) await send(id, { matchId: "F", points: pts });
   const done = await (await send("e", { matchId: "F", points: 7 })).json();
   expect(done).toEqual({ success: true, status: "completed", eventStatus: "finished" });

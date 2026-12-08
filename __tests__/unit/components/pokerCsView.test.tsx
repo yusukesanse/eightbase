@@ -73,6 +73,7 @@ test("追加ハンドの対象のときだけ「追加ハンドを申告」が�
   const ev = event();
   firstMatch(ev).status = "tiebreak";
   firstMatch(ev).tiebreakMine = true;
+  (firstMatch(ev) as { tiebreakRound?: number }).tiebreakRound = 2;
   firstMatch(ev).players = [player("自分", true, 100), player("相手1", false, 100), player("相手2", false, 10)];
   mockGet(ev);
   render(<MahjongCsView game="poker" />);
@@ -83,7 +84,8 @@ test("追加ハンドの対象のときだけ「追加ハンドを申告」が�
   expect(screen.getByText("追加ハンドの300チップで申告します。よろしいですか？")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/poker/cs/match", expect.objectContaining({
-    method: "PATCH", body: JSON.stringify({ csEventId: "cs1", matchId: "F", points: 300, expectedStatus: "tiebreak" }),
+    method: "PATCH", // 回番号（サーバーが返した今の回）を付ける。古い画面からの送信をサーバーが 409 にできるように
+    body: JSON.stringify({ csEventId: "cs1", matchId: "F", points: 300, expectedStatus: "tiebreak", tiebreakRound: 2 }),
   })));
 });
 

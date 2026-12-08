@@ -144,7 +144,7 @@ test("GET の tiebreakSubmitted は対象者が今の回の追加ハンドを送
     asUser(id);
     return (await (await GET(req())).json()).event.rounds[0].matches[0];
   };
-  expect(await matchFor("a")).toMatchObject({ tiebreakMine: true, tiebreakSubmitted: true });
+  expect(await matchFor("a")).toMatchObject({ tiebreakMine: true, tiebreakSubmitted: true, tiebreakRound: 1 });
   expect(await matchFor("b")).toMatchObject({ tiebreakMine: true, tiebreakSubmitted: false });
   const other = await matchFor("c");
   expect(other.tiebreakMine).toBe(false);
