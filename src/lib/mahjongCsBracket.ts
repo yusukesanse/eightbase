@@ -179,6 +179,12 @@ export function downstreamReported(rounds: MahjongCsRound[], matchId: string): b
   return !!found && targetsOf(rounds, found.ri, matchId).some(hasResult);
 }
 
+/** matchId に行き先の卓があるか（決勝・3位決定戦には無い）。 */
+export function hasNextMatch(rounds: MahjongCsRound[], matchId: string): boolean {
+  const found = findMatch(rounds, matchId);
+  return !!found && targetsOf(rounds, found.ri, matchId).length > 0;
+}
+
 /** 席から選手を作り直す。欠席のまま勝ち上がった人は次の卓でも欠席（札の出どころの卓から引き直す）。 */
 function fillPlayers(rounds: MahjongCsRound[], target: MahjongCsMatch, byId: Map<string, MahjongCsEntrant>): void {
   target.players = (target.seats ?? []).flatMap((s) => {

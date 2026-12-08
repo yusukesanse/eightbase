@@ -655,6 +655,10 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
 
   describe("欠席で確定した卓を、欠席にされた本人がやり直す（次の卓に申告が入るまで）", () => {
     const REDO_BLOCKED = "次の卓が始まっているため直せません。管理者に連絡してください";
+    const REDO_TOO_LATE = "開催日を過ぎたため直せません。管理者に連絡してください";
+    // 開催日の 23:59 JST と、翌日の 0:00 JST（本番は TZ=UTC。UTC ではどちらも開催日当日）
+    const LAST_MINUTE_JST = "2099-12-01T14:59:00Z";
+    const NEXT_DAY_JST = "2099-12-01T15:00:00Z";
     const canRedo = (db: Db, kit: Kit, uid: string, matchId: string) =>
       (toPublicCs(ev(db, kit) as unknown as MahjongCsEvent, uid, kit.rules).rounds.flatMap((r) => r.matches)
         .find((m) => m.matchId === matchId) as { canRedo?: boolean }).canRedo === true;
@@ -762,6 +766,16 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       expect((await send(darts, "x1", "F", { points: 30 })).status).toBe(409);
       expect(canRedo(db, darts, "x2", "F")).toBe(true);
 
+      // 行き先の無い卓（決勝）は開催日の当日中（JST）まで。翌日は直せない
+      jest.setSystemTime(new Date(NEXT_DAY_JST));
+      expect(canRedo(db, darts, "x2", "F")).toBe(false);
+      const late = await send(darts, "x2", "F", { points: 20 });
+      expect(late.status).toBe(409);
+      expect((await late.json()).error).toBe(REDO_TOO_LATE);
+      expect(ev(db, darts)).toMatchObject({ status: "finished", championId: "y1" });
+      jest.setSystemTime(new Date(LAST_MINUTE_JST));
+      expect(canRedo(db, darts, "x2", "F")).toBe(true);
+
       // 持ち越しで欠席だった x2 が、優勝者と同点で戻る → 追加スロー待ち＝大会は進行中に戻る
       expect(await ok(darts, "x2", "F", { points: 20 })).toMatchObject({ status: "tiebreak", eventStatus: "running" });
       expect(ev(db, darts)).toMatchObject({ status: "running", championId: null, podium: null });
@@ -771,6 +785,36 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
     });
 
     describe("ビリヤード", () => {
+      test("3位決定戦（行き先なし）のやり直しは開催日の当日中まで。行き先のある試合は翌日でも次の試合に申告が無ければ直せる", async () => {
+        const db = await start(billiards);
+        await absentOk(billiards, "a2", "A", "a1");
+        for (const [m, w, l] of [["B", "b1", "b2"], ["C", "c1", "c2"], ["D", "d1", "d2"]] as const) {
+          await ok(billiards, w, m, { winner: "me" });
+          await ok(billiards, l, m, { winner: "opponent" });
+        }
+        await absentOk(billiards, "a2", "S1", "b1");
+        await ok(billiards, "c1", "S2", { winner: "me" });
+        await ok(billiards, "d1", "S2", { winner: "opponent" });
+        expect((await ok(billiards, "d1", "T", { winner: "me" })).status).toBe("completed");
+        expect(canRedo(db, billiards, "b1", "T")).toBe(true);
+        jest.setSystemTime(new Date(NEXT_DAY_JST));
+        expect(canRedo(db, billiards, "b1", "T")).toBe(false);
+        const late = await send(billiards, "b1", "T", { winner: "me", expectedStatus: "completed" });
+        expect(late.status).toBe(409);
+        expect((await late.json()).error).toBe(REDO_TOO_LATE);
+        expect(match(db, billiards, "T").status).toBe("completed");
+        jest.setSystemTime(new Date(LAST_MINUTE_JST));
+        expect((await ok(billiards, "b1", "T", { winner: "me", expectedStatus: "completed" })).status).toBe("reporting");
+      });
+
+      test("行き先のある試合は、開催日を過ぎても次の試合に申告が無ければやり直せる", async () => {
+        const db = await start(billiards);
+        await absentOk(billiards, "a2", "A", "a1");
+        jest.setSystemTime(new Date(NEXT_DAY_JST));
+        expect(canRedo(db, billiards, "a1", "A")).toBe(true);
+        expect((await ok(billiards, "a1", "A", { winner: "me", expectedStatus: "completed" })).status).toBe("reporting");
+      });
+
       test("欠席にされた本人が申告すると卓は相手の申告待ちに戻り、次の試合の席は空に戻る", async () => {
         const db = await start(billiards);
         await absentOk(billiards, "a2", "A", "a1");
