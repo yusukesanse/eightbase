@@ -99,6 +99,41 @@ describe("ビリヤード", () => {
   });
 });
 
+describe("追加勝負の途中", () => {
+  const pending = { tiebreakPending: true };
+
+  test("ポーカー: 自分が今の回を出し終えていれば、まだ出していない同点の人を欠席にできる（状態 tiebreak を付けて送る）", async () => {
+    mockGet(event([player("自分", true, 100), player("出した人", false, 100), player("出していない人", false, 100, pending), player("対象外", false, 50)],
+      {}, { status: "tiebreak", tiebreakMine: true, tiebreakRound: 1, tiebreakSubmitted: true, tiebreakValue: 5 }), "poker");
+    render(<MahjongCsView game="poker" />);
+    const card = await myTable();
+    expect(within(card).getAllByRole("button", { name: /を欠席にする$/ })).toHaveLength(1);
+    fireEvent.click(within(card).getByRole("button", { name: "出していない人を欠席にする" }));
+    fireEvent.click(screen.getByRole("button", { name: "欠席にする" }));
+    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 2, absent: true, expectedStatus: "tiebreak" }));
+  });
+
+  test("麻雀: 着順選びの対象でない人は、まだ選んでいない人を欠席にできる", async () => {
+    mockGet(event([player("自分", true, 40000), player("選んだ人", false, 20000), player("選んでいない人", false, 20000, pending), player("もう一人", false, 20000, pending)],
+      {}, { status: "tiebreak", tiebreakMine: false, rankConflict: false }), "mahjong");
+    render(<MahjongCsView />);
+    const card = await myTable();
+    expect(within(card).queryByRole("button", { name: "選んだ人を欠席にする" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "選んでいない人を欠席にする" }));
+    fireEvent.click(screen.getByRole("button", { name: "欠席にする" }));
+    await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 2, absent: true, expectedStatus: "tiebreak" }));
+  });
+
+  test("自分が今の回をまだ出していなければ「欠席にする」は出ない。追加勝負の途中は、他の人の欠席の「取り消す」も出ない", async () => {
+    mockGet(event([player("自分", true, 100, pending), player("出していない人", false, 100, pending), player("欠席の人", false, null, { absent: true })],
+      {}, { status: "tiebreak", tiebreakMine: true, tiebreakRound: 1, tiebreakSubmitted: false }), "darts");
+    render(<MahjongCsView game="darts" />);
+    const card = await myTable();
+    expect(within(card).getByRole("button", { name: "追加スローを申告" })).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /欠席/ })).toBeNull();
+  });
+});
+
 describe("欠席にされた本人の画面", () => {
   const done = (me: Record<string, unknown>, matchOver: Record<string, unknown> = {}) =>
     event([player("勝った人", false, 100, { rank: 1 }), player("自分", true, null, { rank: 2, absent: true, ...me })], {}, { status: "completed", ...matchOver });

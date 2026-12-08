@@ -23,6 +23,8 @@ interface PubCsPlayer {
   claimed?: boolean;
   /** 欠席（同卓の人が押した・欠席のまま勝ち上がった）。その卓で最下位になる */
   absent?: boolean;
+  /** 追加勝負（麻雀は着順選び）の今の回をまだ出していない */
+  tiebreakPending?: boolean;
 }
 interface PubCsMatch {
   advanceCount?: number;
@@ -617,7 +619,8 @@ function MatchCard({
   const iAmIn = me != null;
   const tiebreak = match.status === "tiebreak";
   const winner = rules.report === "winner";
-  const reported = (p: PubCsPlayer) => (winner ? p.claimed === true : p.points != null);
+  // 追加勝負の途中は、今の回の値まで出して「申告済み」
+  const reported = (p: PubCsPlayer) => (winner ? p.claimed === true : p.points != null && !p.tiebreakPending);
   // 欠席の操作は、申告できる自分の卓だけ。欠席にできるのは未申告の人で、点数の種目は自分が申告済みのとき（サーバーも同じ条件で確かめる）
   const canAbsent = onAbsent != null && !done && iAmIn && canReport && running;
   const canMark = canAbsent && !me.absent && (winner || reported(me));
@@ -659,6 +662,8 @@ function MatchCard({
           <PlayerRow key={i} p={p} done={done} advanced={done && !p.absent && p.rank != null && p.rank <= passCount} final={final} winner={winner} third={third}
             toThird={done && match.loserAdvances === true && p.rank === 2}
             action={!canAbsent || p.isMe ? undefined
+              // 追加勝負の途中は同卓の人は取り消せない（サーバーが 409）
+              : p.absent && tiebreak ? undefined
               : p.absent ? { label: "取り消す", ariaLabel: `${p.displayName}の欠席を取り消す`, disabled: busy, onClick: () => onAbsent(i, false) }
               : canMark && !reported(p) ? { label: "欠席にする", ariaLabel: `${p.displayName}を欠席にする`, disabled: busy, onClick: () => setAbsentAsk(i) }
               : undefined} />

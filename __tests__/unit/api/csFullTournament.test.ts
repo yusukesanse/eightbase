@@ -870,6 +870,20 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
     });
   });
 
+  test("公開DTOは、追加勝負の今の回を出していない人に印（真偽値）だけ付ける。持ち点の無い欠席者は欠席の取り消しだけでは戻れない", async () => {
+    const db = await start(poker);
+    for (const id of ["p1", "p2"]) await ok(poker, id, "P", { points: 100 });
+    await absentOk(poker, "p1", "P", "p3");
+    await ok(poker, "p1", "P", { points: 5, tiebreakRound: 1 });
+    const dto = toPublicCs(ev(db, poker) as unknown as MahjongCsEvent, "p1", POKER_CS_RULES);
+    const players = dto.rounds[0].matches[0].players as { displayName: string; tiebreakPending?: boolean }[];
+    expect(players.map((p) => [p.displayName, p.tiebreakPending === true])).toEqual([["p1", false], ["p2", true], ["p3", false]]);
+    // 取り消しだけで卓を申告待ちに戻せると、ほかの人が持ち点を書き直せる
+    const res = await absent(poker, "p3", "P", "p3", false);
+    expect(res.status).toBe(409);
+    expect(match(db, poker, "P").status).toBe("tiebreak");
+  });
+
   test("公開DTOは欠席かどうかだけ返す（誰が押したか・lineUserId は返さない）", async () => {
     const db = await start(poker);
     await ok(poker, "p1", "P", { points: 100 });

@@ -204,6 +204,8 @@ export function markAbsent(
   if (!absent) {
     if (!target.absent) return { ok: false, status: 409, error: "この人は欠席になっていません" };
     if (tiebreak && target !== actor) return { ok: false, status: 409, error: "同点の決着がつくまで取り消せません。本人が操作すると欠席が外れます" };
+    // 持ち点の無い本人は持ち点の申告で戻る（取り消しだけで卓を申告待ちに戻すと、ほかの人が持ち点を書き直せる）
+    if (mustReport && target === actor && target.points == null) return { ok: false, status: 409, error: "自分の結果を申告すると欠席が外れます" };
     return { ok: true, players: players.map((x) => (x === target ? present(x) : x)) };
   }
   if (target === actor) return { ok: false, status: 400, error: "自分を欠席にはできません" };

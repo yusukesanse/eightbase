@@ -32,6 +32,7 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
   const player = (
     p: { lineUserId: string; displayName: string; pictureUrl?: string; points?: number | null; rank?: number | null; absent?: boolean },
     claims?: Record<string, string>,
+    tiebreakPending = false,
   ) => {
     // 旧形式のビリヤードは結果が won にある（rank はリーグのシード順位）。表示だけ着順に直す
     const legacyRank = winner && !manual ? legacyWinRank(p) : undefined;
@@ -45,6 +46,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
       isMe: p.lineUserId === userId,
       // 欠席かどうかだけ返す（誰が押したかは返さない）
       ...(p.absent ? { absent: true } : {}),
+      // 追加勝負（麻雀は着順選び）の今の回をまだ出していない（同卓の人が欠席にできる相手）。真偽値だけ
+      ...(tiebreakPending ? { tiebreakPending: true } : {}),
       // 勝者申告: 申告済みかだけ返す（誰を勝者にしたかは返さない）
       ...(winner && manual ? { claimed: claims?.[p.lineUserId] != null } : {}),
     };
@@ -105,7 +108,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
         // 麻雀（新方式）: 全員そろったのに合計が100,000点でない卓は、その合計を卓の全員に見せる
         const total = mahjong && m.status === "reporting" ? evaluateMahjongMatch(m.players).total : undefined;
         return {
-          matchId: m.matchId, label: m.label, status: m.status, players: m.players.map((p) => player(p, m.claims)),
+          matchId: m.matchId, label: m.label, status: m.status, players: m.players.map((p) => player(p, m.claims,
+            !!tb && !p.absent && !!tb.tiebreakLevel[p.lineUserId] && p.tiebreakPoints?.[tb.tiebreakLevel[p.lineUserId] - 1] == null)),
           ...(typeof m.advanceCount === "number" ? { advanceCount: m.advanceCount } : {}),
           pendingSeats: (m.seats ?? []).flatMap((seat) =>
             seat?.kind === "ticket" && typeof seat.fromMatchId === "string" && !seat.lineUserId

@@ -181,7 +181,7 @@ describe("追加勝負の途中の欠席・復帰（2026-12-08 追加決定）",
   });
 
   describe("markAbsent", () => {
-    const players = [p("a", 100, [5]), p("b", 100), p("c", 50), away(p("d", null))];
+    const players = [p("a", 100, [5]), p("b", 100), p("c", 50), away(p("d", null)), away(p("e", 100))];
     const pre = evaluateScoreMatch(players, [1]);
     const mark = (actor: string, target: string, on = true) => markAbsent(players, actor, target, on, reportedIn(pre), true, true);
 
@@ -193,10 +193,15 @@ describe("追加勝負の途中の欠席・復帰（2026-12-08 追加決定）",
       expect(mark("b", "a")).toMatchObject({ ok: false, status: 409 });
       expect(mark("c", "a")).toMatchObject({ ok: false, status: 409, error: "申告済みの人は欠席にできません" });
     });
-    test("追加勝負中: 同卓の人は欠席を取り消せない（409）。本人は取り消せる", () => {
+    test("追加勝負中: 同卓の人は欠席を取り消せない（409）。持ち点のある本人は自分で取り消せる", () => {
       expect(mark("a", "d", false)).toMatchObject({ ok: false, status: 409 });
-      const self = mark("d", "d", false);
-      expect(self.ok && self.players[3]).toEqual(p("d", null));
+      expect(mark("a", "e", false)).toMatchObject({ ok: false, status: 409 });
+      const self = mark("e", "e", false);
+      expect(self.ok && self.players[4]).toEqual(p("e", 100));
+    });
+    test("持ち点の無い本人は、欠席の取り消しでは戻れない（持ち点の申告で戻る。取り消しだけで卓を申告待ちに戻させない）", () => {
+      expect(mark("d", "d", false)).toMatchObject({ ok: false, status: 409 });
+      expect(markAbsent(players, "d", "d", false, reportedIn(pre), true, false)).toMatchObject({ ok: false, status: 409 });
     });
   });
 });
