@@ -543,6 +543,115 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
     });
   });
 
+  describe("追加勝負の途中の欠席", () => {
+    // ポーカー P 卓（3人・上位1名通過）で p1・p2 が同点、p3 が来ない
+    const tied = async () => {
+      const db = await start(poker);
+      await ok(poker, "p1", "P", { points: 100 });
+      await ok(poker, "p2", "P", { points: 100 });
+      await absentOk(poker, "p1", "P", "p3");
+      expect(match(db, poker, "P").status).toBe("tiebreak");
+      return db;
+    };
+
+    test("I-2: 追加勝負の途中は、同卓の人が欠席を取り消せない（ロックを外して持ち点を書き直す手順が通らない）", async () => {
+      const db = await tied();
+      const res = await absent(poker, "p2", "P", "p3", false);
+      expect(res.status).toBe(409);
+      expect(match(db, poker, "P").status).toBe("tiebreak");
+      // 持ち点の書き直しも通らない（追加勝負の値としてしか受け付けない）
+      expect((await send(poker, "p2", "P", { points: 200 })).status).toBe(409);
+      expect(player(db, poker, "P", "p2").points).toBe(100);
+      expect(player(db, poker, "P", "p3")).toMatchObject({ absent: true });
+    });
+
+    test("I-2: 欠席の本人が持ち点を入れて復帰したら、出ていた追加勝負の値は全員ぶん捨てて同点からやり直す", async () => {
+      const db = await tied();
+      await ok(poker, "p1", "P", { points: 7, tiebreakRound: 1 });
+      await ok(poker, "p3", "P", { points: 100 });
+      expect(match(db, poker, "P").status).toBe("tiebreak");
+      expect(match(db, poker, "P").players.map((p) => [p.lineUserId, p.points, p.tiebreakPoints])).toEqual(
+        [["p1", 100, undefined], ["p2", 100, undefined], ["p3", 100, undefined]]);
+      expect(player(db, poker, "P", "p3")).not.toHaveProperty("absent");
+    });
+
+    test("I-2: 申告待ちの卓で持ち点を書き直すと、その人の追加勝負の値は残らない", async () => {
+      const db = await start(poker);
+      db._set(poker.rules.collection, "cs1", { ...db._get(poker.rules.collection, "cs1"), rounds: ev(db, poker).rounds.map((r) => ({ ...r,
+        matches: r.matches.map((m) => (m.matchId !== "P" ? m : { ...m, players: m.players.map((p) => (p.lineUserId === "p1" ? { ...p, points: 100, tiebreakPoints: [9] } : p)) })) })) });
+      await ok(poker, "p1", "P", { points: 200 });
+      expect(player(db, poker, "P", "p1")).toMatchObject({ points: 200 });
+      expect(player(db, poker, "P", "p1")).not.toHaveProperty("tiebreakPoints");
+    });
+
+    test.each([poker, darts])("$name: 今の回の値を出していない人は、出し済みの人が欠席にできる。欠席者は同点の組の中で最下位", async (kit) => {
+      const db = await start(kit);
+      const { matchId, players: [a, b, c] } = kit.first;
+      // a・b が同点で c が下。上位1名（ダーツは2名）通過の境目をまたぐよう c も同点にする
+      for (const id of [a, b, c]) await ok(kit, id, matchId, { points: 100 });
+      expect(match(db, kit, matchId).status).toBe("tiebreak");
+      // 自分が今の回を出していない人は押せない
+      expect((await absent(kit, a, matchId, c)).status).toBe(409);
+      await ok(kit, a, matchId, { points: 5, tiebreakRound: 1 });
+      // 出し済みの人は欠席にできない
+      expect((await absent(kit, b, matchId, a)).status).toBe(409);
+      await ok(kit, b, matchId, { points: 9, tiebreakRound: 1 });
+      (writeAuditLog as jest.Mock).mockClear();
+      expect((await absentOk(kit, a, matchId, c)).status).toBe("completed");
+      // ポーカー（上位1名通過）は残った2人を追加勝負の値で分ける。ダーツ（上位2名通過）は残った2人とも通過なので分けない
+      expect(match(db, kit, matchId).players.map((p) => [p.lineUserId, p.rank])).toEqual(
+        kit === poker ? [[b, 1], [a, 2], [c, 3]] : [[a, 1], [b, 1], [c, 3]]);
+      expect(player(db, kit, matchId, c)).toMatchObject({ absent: true, absentBy: a, points: 100 });
+      expect(writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({ eventType: "cs.playerAbsent", actor: a }));
+    });
+
+    test("追加勝負の途中で欠席にされた本人は、自分で欠席を取り消して追加勝負に戻れる（持ち点は書き直せない）", async () => {
+      const db = await start(poker);
+      for (const id of ["p1", "p2", "p3"]) await ok(poker, id, "P", { points: 100 });
+      await ok(poker, "p1", "P", { points: 5, tiebreakRound: 1 });
+      await absentOk(poker, "p1", "P", "p3");
+      expect(match(db, poker, "P").status).toBe("tiebreak");
+      // 持ち点のある欠席者の「持ち点の申告」は受け付けない（終了時の点数を壊さない）
+      expect((await send(poker, "p3", "P", { points: 999 })).status).toBe(409);
+      expect(player(db, poker, "P", "p3").points).toBe(100);
+      await absentOk(poker, "p3", "P", "p3", false);
+      expect(player(db, poker, "P", "p3")).not.toHaveProperty("absent");
+      await ok(poker, "p3", "P", { points: 8, tiebreakRound: 1 });
+      await ok(poker, "p2", "P", { points: 1, tiebreakRound: 1 });
+      expect(match(db, poker, "P").players.map((p) => [p.lineUserId, p.rank])).toEqual([["p3", 1], ["p1", 2], ["p2", 3]]);
+    });
+
+    test("麻雀: 着順を選んでいない人を、選び終えた人が欠席にできる。残りの人は詰まった着順から選び直す", async () => {
+      const db = await start(mahjong);
+      for (const [i, id] of ["a1", "a2", "a3", "a4"].entries()) await ok(mahjong, id, "A", { points: [40000, 20000, 20000, 20000][i] });
+      expect(match(db, mahjong, "A").status).toBe("tiebreak");
+      // 対象でない a1 は出すものが無いので押せる。a2 は選ぶ前は押せない
+      expect((await absent(mahjong, "a2", "A", "a4")).status).toBe(409);
+      await ok(mahjong, "a2", "A", { tieRank: 3, tiebreakRound: 1 });
+      expect((await absent(mahjong, "a1", "A", "a2")).status).toBe(409);
+      await absentOk(mahjong, "a1", "A", "a4");
+      // a2・a3 は 2・3 から選び直し（a2 の「3」は捨てずに残るが、a3 が 2 を選べばそろう）
+      expect(match(db, mahjong, "A").status).toBe("tiebreak");
+      await ok(mahjong, "a3", "A", { tieRank: 2, tiebreakRound: 1 });
+      expect(match(db, mahjong, "A").players.map((p) => [p.lineUserId, p.rank])).toEqual([["a1", 1], ["a3", 2], ["a2", 3], ["a4", 4]]);
+      expect(player(db, mahjong, "A", "a4")).toMatchObject({ absent: true, points: 20000 });
+    });
+
+    test("ダーツ: 決勝で同点の相手を欠席にすると、欠席者は順位に残るが表彰はされない（銀 null・銅あり）", async () => {
+      const db = await start(darts);
+      await reportAll(darts, "X", ["x1", "x2", "x3"], (i) => ({ points: (3 - i) * 100 }));
+      await reportAll(darts, "Y", ["y1", "y2", "y3"], (i) => ({ points: (3 - i) * 100 }));
+      await ok(darts, "x1", "F", { points: 100 });
+      await ok(darts, "x2", "F", { points: 100 });
+      await ok(darts, "y1", "F", { points: 50 });
+      await ok(darts, "y2", "F", { points: 10 });
+      await ok(darts, "x1", "F", { points: 3, tiebreakRound: 1 });
+      expect((await absentOk(darts, "x1", "F", "x2")).eventStatus).toBe("finished");
+      expect(match(db, darts, "F").players.map((p) => [p.lineUserId, p.rank])).toEqual([["x1", 1], ["x2", 2], ["y1", 3], ["y2", 4]]);
+      expect(ev(db, darts)).toMatchObject({ championId: "x1", podium: { gold: "x1", silver: null, bronze: "y1" } });
+    });
+  });
+
   test("公開DTOは欠席かどうかだけ返す（誰が押したか・lineUserId は返さない）", async () => {
     const db = await start(poker);
     await ok(poker, "p1", "P", { points: 100 });

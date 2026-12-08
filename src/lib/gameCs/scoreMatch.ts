@@ -11,7 +11,7 @@ import { requireGameUser } from "@/lib/auth";
 import { isProduction } from "@/lib/env";
 import { isManualCs } from "@/lib/mahjongCsEntry";
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
-import { absentTargetId, cutsFor, evaluateScoreMatch, markAbsent, podiumOf, present, withTiebreak } from "@/lib/gameCsMatch";
+import { absentTargetId, cutsFor, evaluateScoreMatch, markAbsent, podiumOf, rejoin, reportedIn, withPoints, withTiebreak } from "@/lib/gameCsMatch";
 import { writeAbsentAudit } from "@/lib/gameCs/absent";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent } from "@/types";
@@ -71,14 +71,19 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
         const me = match.players.find((p) => p.lineUserId === userId);
         if (!me) return { status: 403 as const, error: "自分が参加していない卓は申告できません" };
         if (absentAction) {
-          // 来ない人を欠席にする／取り消す。このあとの判定は申告と同じ（最後の未申告者を欠席にした時点で卓が確定する）
+          // 来ない人を欠席にする／取り消す。このあとの判定は申告と同じ（最後の未申告者を欠席にした時点で卓が確定する）。
+          // 追加勝負の途中は、今の回の値を出していない対象者も欠席にできる（押せるのは出し終えた人）
           absentTarget = absentTargetId(match.players, body);
-          const marked = markAbsent(match.players, userId, absentTarget, body.absent !== false, (p) => p.points != null, true);
+          const marked = markAbsent(match.players, userId, absentTarget, body.absent !== false,
+            reportedIn(evaluateScoreMatch(match.players, cuts)), true, match.status === "tiebreak");
           if (!marked.ok) return { status: marked.status, error: marked.error };
           match.players = marked.players;
+        } else if (me.absent && me.points != null) {
+          // 追加勝負の値を出さずに欠席にされた人: 持ち点は書き直させない。自分の欠席を取り消してから追加勝負の値を出す
+          return { status: 409 as const, error: "欠席を取り消してから申告してください" };
         } else if (me.absent) {
-          // 欠席にされた本人が遅れて来て申告: 卓が追加勝負中でも本来の値として入れ、欠席を外す
-          match.players = match.players.map((p) => (p.lineUserId === userId ? { ...present(p), points } : p));
+          // 来なかった人が遅れて来て申告: 卓が追加勝負中でも持ち点として入れ、欠席を外す（追加勝負は最初からやり直す）
+          match.players = rejoin(match.players, userId, points);
         } else if (match.status === "tiebreak") {
           const pre = evaluateScoreMatch(match.players, cuts);
           const level = pre.tiebreakLevel[userId];
@@ -87,7 +92,8 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
           if (body?.tiebreakRound !== level) return { status: 409 as const, error: "画面が古くなっています。更新してください" };
           match.players = withTiebreak(match.players, userId, level, points);
         } else {
-          match.players = match.players.map((p) => (p.lineUserId === userId ? { ...p, points } : p));
+          // 書き直したら、その人が前に出した追加勝負の値は残さない
+          match.players = match.players.map((p) => (p.lineUserId === userId ? withPoints(p, points) : p));
         }
       }
 

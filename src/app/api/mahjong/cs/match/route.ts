@@ -5,7 +5,7 @@ import { isProduction } from "@/lib/env";
 import { advanceCsRound, isRoundComplete, validateCsMatch } from "@/lib/mahjongCs";
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import { isManualCs } from "@/lib/mahjongCsEntry";
-import { absentTargetId, evaluateMahjongMatch, mahjongTotalMessage, markAbsent, present, tieRankOptions, withTiebreak } from "@/lib/gameCsMatch";
+import { absentTargetId, evaluateMahjongMatch, mahjongTotalMessage, markAbsent, rejoin, reportedIn, tieRankOptions, withPoints, withTiebreak } from "@/lib/gameCsMatch";
 import { writeAbsentAudit } from "@/lib/gameCs/absent";
 import { MAHJONG_CS_RULES } from "@/lib/gameCsRules";
 import { MAHJONG_TABLE_TOTAL, type MahjongCsEvent, type MahjongCsMatch } from "@/types";
@@ -42,12 +42,15 @@ const std = (n: number, rank: number) => (STD[n] ?? STD[4])[rank - 1] ?? 0;
  * - 着順を選んでいる間（tiebreak）: 同点の人が、同点の人の中での着順を選ぶ。回番号が今の回と違えば古い画面からの送信
  *   （ポーカー・ダーツの追加勝負と同じ考え方）。持ち点だけの送信もここで 409 になる。
  * - それ以外: 持ち点だけ。着順は全員そろった時点で持ち点から付ける（送られた rank は使わない）。
- * - 欠席にされた本人が遅れて来て申告: 卓が着順選びの途中でも持ち点として入れ、欠席を外す。
+ * - 来なかった人（持ち点の無い欠席者）が遅れて来て申告: 卓が着順選びの途中でも持ち点として入れ、欠席を外す（着順選びは最初から）。
+ * - 着順を選ばずに欠席にされた人（持ち点のある欠席者）: 持ち点は書き直させない。自分の欠席を取り消してから着順を選ぶ。
  */
 function applyManualReport(
   match: MahjongCsMatch, userId: string, body: { points?: unknown; tieRank?: unknown; tiebreakRound?: unknown } | null, isDemo: boolean,
 ): { status: 400 | 409; error: string } | null {
-  const absent = match.players.find((p) => p.lineUserId === userId)?.absent === true;
+  const me = match.players.find((p) => p.lineUserId === userId);
+  const absent = me?.absent === true;
+  if (absent && me.points != null) return { status: 409, error: "欠席を取り消してから申告してください" };
   if (match.status === "tiebreak" && !absent) {
     const pre = evaluateMahjongMatch(match.players);
     const level = pre.tiebreakLevel[userId];
@@ -62,7 +65,8 @@ function applyManualReport(
   if (!Number.isInteger(points) || points % 100 !== 0 || points < -200000 || points > 200000) {
     return { status: 400, error: "点数は100点単位の整数で入力してください" };
   }
-  match.players = match.players.map((p) => (p.lineUserId === userId ? { ...present(p), points } : p));
+  // 書き直したら、その人が前に選んだ着順は残さない。欠席から復帰した人がいれば、着順選びは全員やり直す
+  match.players = absent ? rejoin(match.players, userId, points) : match.players.map((p) => (p.lineUserId === userId ? withPoints(p, points) : p));
   if (isDemo && match.players.length === 4) {
     // DEV-ONLY デモ補完: 自分の申告値はそのまま、同卓のダミーへ残りを重ならないよう配る（合計100,000）。
     // 3人の値は d を変えると全部動く。自分の値と重なる d は高々3つなので、5通り試せば必ず見つかる（必ず終わる）
@@ -152,7 +156,8 @@ export async function PATCH(req: NextRequest) {
         if (absentAction) {
           // 来ない人を欠席にする／取り消す（押す人は申告済みであること）。このあとの判定は申告と同じ
           absentTarget = absentTargetId(match.players, body);
-          const marked = markAbsent(match.players, userId, absentTarget, body.absent !== false, (p) => p.points != null, true);
+          const marked = markAbsent(match.players, userId, absentTarget, body.absent !== false,
+            reportedIn(evaluateMahjongMatch(match.players)), true, match.status === "tiebreak");
           if (!marked.ok) return { status: marked.status, error: marked.error };
           match.players = marked.players;
         } else {
