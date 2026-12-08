@@ -6,7 +6,7 @@ import { advanceCsRound, isRoundComplete, validateCsMatch } from "@/lib/mahjongC
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import { isManualCs } from "@/lib/mahjongCsEntry";
 import { absentTargetId, evaluateMahjongMatch, mahjongTotalMessage, markAbsent, rejoin, reportedIn, tieRankOptions, withPoints, withTiebreak } from "@/lib/gameCsMatch";
-import { writeAbsentAudit } from "@/lib/gameCs/absent";
+import { isAbsenteeRedo, reopenForAbsentee, writeAbsentAudit } from "@/lib/gameCs/absent";
 import { MAHJONG_CS_RULES } from "@/lib/gameCsRules";
 import { MAHJONG_TABLE_TOTAL, type MahjongCsEvent, type MahjongCsMatch } from "@/types";
 
@@ -104,6 +104,7 @@ export async function PATCH(req: NextRequest) {
     // 新方式だけ: { action: "absent", targetUserId | targetIndex, absent } で同卓の人が来ない人を欠席にできる
     const absentAction = body?.action === "absent";
     let absentTarget: string | undefined;
+    let selfReturn = false;
 
     const db = getDb();
     const ref = db.collection("mahjongCsEvents").doc(csEventId);
@@ -113,9 +114,8 @@ export async function PATCH(req: NextRequest) {
       const doc = await tx.get(ref);
       if (!doc.exists) return { status: 404 as const, error: "CSが見つかりません" };
       const event = doc.data() as MahjongCsEvent & { demoDummy?: boolean };
-      if (isManualCs(event)) {
-        if (event.status === "finished") return { status: 409 as const, error: "この大会は終了しています" };
-        if (event.status !== "running") return { status: 409 as const, error: "対戦はまだ始まっていません" };
+      if (isManualCs(event) && event.status !== "running" && event.status !== "finished") {
+        return { status: 409 as const, error: "対戦はまだ始まっていません" };
       }
       const isDemo = !!event.demoDummy && !isProduction();
 
@@ -136,15 +136,24 @@ export async function PATCH(req: NextRequest) {
       if (isManualCs(event)) {
         if (match.players.length < 4) return { status: 409 as const, error: "この卓はまだ全員そろっていません" };
       }
-      if (match.status === "completed") return { status: 400 as const, error: "この試合は確定済みです" };
+      absentTarget = absentAction ? absentTargetId(match.players, body) : undefined;
+      // 新方式だけ: 欠席で確定した卓を、欠席にされた本人がやり直す（終了した大会の決勝でも）
+      const redo = isManualCs(event) && !auto && isAbsenteeRedo(match, userId, body, absentTarget);
+      if (isManualCs(event) && event.status === "finished" && !redo) return { status: 409 as const, error: "この大会は終了しています" };
+      if (match.status === "completed" && !redo) return { status: 400 as const, error: "この試合は確定済みです" };
 
       const n = match.players.length;
       const iAmIn = match.players.some((p) => p.lineUserId === userId);
       const manual = isManualCs(event);
       // 画面で見ていた卓の状態。送られたときだけ照合する（持ち点のシートを開いている間に着順の選択へ変わった等）
       const expectedStatus: unknown = body?.expectedStatus;
-      if (manual && (expectedStatus === "reporting" || expectedStatus === "tiebreak") && match.status !== expectedStatus) {
+      if (manual && (expectedStatus === "reporting" || expectedStatus === "tiebreak" || expectedStatus === "completed")
+        && match.status !== expectedStatus) {
         return { status: 409 as const, error: "卓の状態が変わりました。画面を更新してください" };
+      }
+      if (redo) {
+        const blocked = reopenForAbsentee(event, rounds, match);
+        if (blocked) return blocked;
       }
 
       if (auto) {
@@ -155,12 +164,12 @@ export async function PATCH(req: NextRequest) {
         if (!iAmIn) return { status: 403 as const, error: "自分が参加していない卓は申告できません" };
         if (absentAction) {
           // 来ない人を欠席にする／取り消す（押す人は申告済みであること）。このあとの判定は申告と同じ
-          absentTarget = absentTargetId(match.players, body);
           const marked = markAbsent(match.players, userId, absentTarget, body.absent !== false,
             reportedIn(evaluateMahjongMatch(match.players)), true, match.status === "tiebreak");
           if (!marked.ok) return { status: marked.status, error: marked.error };
           match.players = marked.players;
         } else {
+          selfReturn = match.players.some((p) => p.lineUserId === userId && p.absent);
           const rejected = applyManualReport(match, userId, body, isDemo);
           if (rejected) return rejected;
         }
@@ -229,6 +238,10 @@ export async function PATCH(req: NextRequest) {
           rounds = completed.rounds;
           status = completed.status;
           if (status === "finished") championId = completed.championId;
+        } else if (event.status === "finished") {
+          // 終了していた大会の決勝が未確定に戻った: 進行中に戻し、優勝を消す
+          status = "running";
+          championId = undefined;
         }
       } else if (v.ok && isRoundComplete(round) && roundIdx === rounds.length - 1) {
         if (round.type === "final") {
@@ -243,7 +256,7 @@ export async function PATCH(req: NextRequest) {
 
       tx.update(ref, {
         rounds, status,
-        ...(!isManualCs(event) || status === "finished" ? { championId: championId ?? null } : {}),
+        ...(!isManualCs(event) || status === "finished" || event.status === "finished" ? { championId: championId ?? null } : {}),
         updatedAt: now,
       });
       return {
@@ -265,6 +278,8 @@ export async function PATCH(req: NextRequest) {
     if (absentAction && absentTarget) {
       await writeAbsentAudit(MAHJONG_CS_RULES, userId, csEventId, matchId, absentTarget, body.absent !== false);
     }
+    // 欠席にされた本人が申告して欠席を外した（確定済みの結果を覆すこともある）ので、本人の操作として残す
+    if (selfReturn) await writeAbsentAudit(MAHJONG_CS_RULES, userId, csEventId, matchId, userId, false);
     return NextResponse.json({
       success: true,
       completed: result.completed,

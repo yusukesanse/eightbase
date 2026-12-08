@@ -7,7 +7,7 @@ import { getDb } from "@/lib/firebaseAdmin";
 import { getActiveSeason } from "@/lib/mahjong";
 import { ensureCsClosed } from "@/lib/mahjongCsServer";
 import { isManualCs, waitlistPosition } from "@/lib/mahjongCsEntry";
-import { ticketLabel } from "@/lib/mahjongCsBracket";
+import { downstreamReported, ticketLabel } from "@/lib/mahjongCsBracket";
 import { cutsFor, evaluateCsMatch, evaluateMahjongMatch, legacyPoints, tieRankOptions } from "@/lib/gameCsMatch";
 import { legacyWinRank } from "@/lib/gameCsWinnerMatch";
 import type { GameCsRules } from "@/lib/gameCsRules";
@@ -127,6 +127,9 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
             ...(mahjong ? { tieRankOptions: tieRankOptions(tb!, userId) } : {}),
           } : {}),
           ...(total !== undefined ? { totalMismatch: total } : {}),
+          // 欠席で確定した卓を、欠席にされた本人がやり直せるか（次の卓に申告が入るまで）。本人にだけ返す
+          ...(manual && m.status === "completed" && m.players.some((p) => p.lineUserId === userId && p.absent)
+            && !downstreamReported(event.rounds, m.matchId) ? { canRedo: true } : {}),
           // 麻雀: 選んだ着順が重なって選び直しになっている（2回目以降）。卓の全員に見せる
           ...(mahjong && tb ? { rankConflict: Object.values(tb.tiebreakLevel).some((l) => l >= 2) } : {}),
         };

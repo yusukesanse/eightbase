@@ -1,5 +1,5 @@
 /** 欠席の持ち越しと、全員欠席の卓の自動確定（勝ち上がりの純関数）。 */
-import { applyCompletedMatch } from "@/lib/mahjongCsBracket";
+import { applyCompletedMatch, downstreamReported, reopenMatch } from "@/lib/mahjongCsBracket";
 import { evaluateScoreMatch, podiumOf } from "@/lib/gameCsMatch";
 import { winnerPodium } from "@/lib/gameCsWinnerMatch";
 import type { MahjongCsMatch, MahjongCsMatchPlayer, MahjongCsRound } from "@/types";
@@ -73,4 +73,36 @@ test("表彰: 欠席者の順位は null。ビリヤードの3位決定戦の勝
     { type: "final", label: "決勝", advanceCount: 1, matches: [m("F", [], [pl("a", { rank: 1, points: 1 }), pl("b", { rank: 2, points: 0, absent: true })], "completed")] },
   ];
   expect(winnerPodium(r)).toEqual({ gold: "a", silver: null, bronze: null });
+});
+
+describe("確定した卓を未確定に戻す（欠席にされた本人のやり直し）", () => {
+  const settled = () => applyCompletedMatch(
+    rounds([pl("a", { points: 9, rank: 1 }), pl("b", { points: 5, rank: 2 }), pl("c", { rank: 3, absent: true, absentBy: "a" })]), "A", entrants).rounds;
+
+  test("次の卓に結果が無ければ、札の席と選手を空に戻す（ほかの席は残す）", () => {
+    const r = settled();
+    expect(find(r, "M").players.map((p) => p.lineUserId)).toEqual(["a", "b"]);
+    expect(downstreamReported(r, "A")).toBe(false);
+    reopenMatch(r, "A", entrants);
+    expect(find(r, "M").players).toEqual([]);
+    expect(JSON.stringify(find(r, "M").seats)).not.toMatch(/lineUserId/);
+    expect(find(r, "F").players.map((p) => p.lineUserId)).toEqual(["d", "e"]);
+  });
+
+  test("次の卓に申告が入っていたら戻せない（確定済み・申告あり・勝者申告の claims）", () => {
+    for (const touch of [
+      (m: MahjongCsMatch) => { m.players[0].points = 1; },
+      (m: MahjongCsMatch) => { m.status = "completed"; },
+      (m: MahjongCsMatch) => { m.claims = { a: "a" }; },
+    ]) {
+      const r = settled();
+      touch(find(r, "M"));
+      expect(downstreamReported(r, "A")).toBe(true);
+      expect(() => reopenMatch(r, "A", entrants)).toThrow("DOWNSTREAM_REPORTED");
+    }
+  });
+
+  test("決勝は行き先が無いので、いつでも戻せる", () => {
+    expect(downstreamReported(settled(), "F")).toBe(false);
+  });
 });
