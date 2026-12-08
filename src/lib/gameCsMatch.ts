@@ -200,7 +200,8 @@ export function sameTieGroup(result: ScoreMatchResult): (a: P, b: P) => boolean 
 /**
  * 同卓の人が targetId を欠席にする／欠席を取り消す。卓が未確定・席がそろっていることは呼ぶ側で確かめる。
  * - 欠席にする: 押す人は卓にいて欠席でない。mustReport の種目は押す人が自分の結果を申告済み。対象は同じ卓の別人で、まだ申告していない人。
- *   欠席から戻った人（extra.returnedIds）はこの卓で押せない。追加勝負の途中は、同じ同点の組（extra.sameGroup）の人だけ押せる。
+ *   欠席から戻った人（extra.returnedIds）はこの卓で押せない。
+ *   承認でやり直した卓（extra.redoApproved）は、承認した人が戻った人を欠席にすることだけできる（承認していない同点の人が、承認した人を追い出せないように）。追加勝負の途中は、同じ同点の組（extra.sameGroup）の人だけ押せる。
  * - 取り消す: 同卓の別の人だけ。追加勝負の途中（tiebreak）は取り消せない（外すと、出ている追加勝負の値を残したまま持ち点を書き直せる）。
  *   本人は取り消せない（自分の結果を申告すれば欠席が外れる。確定済みの卓は申請と承認）。
  * reported は「その人が自分の結果を申告済みか」（点数の種目は points、勝者を申告する種目は claims）。
@@ -208,7 +209,7 @@ export function sameTieGroup(result: ScoreMatchResult): (a: P, b: P) => boolean 
 export function markAbsent(
   players: P[], actorId: string, targetId: string | undefined, absent: boolean,
   reported: (p: P) => boolean, mustReport: boolean, tiebreak = false,
-  extra: { returnedIds?: string[]; sameGroup?: (a: P, b: P) => boolean } = {},
+  extra: { returnedIds?: string[]; redoApproved?: { lineUserId: string; by: string[] }; sameGroup?: (a: P, b: P) => boolean } = {},
 ): AbsentResult {
   const actor = players.find((x) => x.lineUserId === actorId);
   const target = players.find((x) => x.lineUserId === targetId);
@@ -222,7 +223,10 @@ export function markAbsent(
   }
   if (target === actor) return { ok: false, status: 400, error: "自分を欠席にはできません" };
   if (actor.absent) return { ok: false, status: 409, error: "欠席の人は操作できません。先に自分の結果を申告してください" };
-  if (extra.returnedIds?.includes(actorId)) return { ok: false, status: 409, error: "欠席から戻った人と、その承認をした人は、この卓でほかの人を欠席にできません" };
+  if (extra.redoApproved && !(extra.redoApproved.by.includes(actorId) && targetId === extra.redoApproved.lineUserId)) {
+    return { ok: false, status: 409, error: "承認でやり直した卓では、承認した人が、戻った人を欠席にすることだけできます" };
+  }
+  if (extra.returnedIds?.includes(actorId)) return { ok: false, status: 409, error: "欠席から戻った人は、この卓でほかの人を欠席にできません" };
   if (mustReport && !reported(actor)) return { ok: false, status: 409, error: "自分の結果を申告してから操作してください" };
   if (reported(target)) return { ok: false, status: 409, error: "申告済みの人は欠席にできません" };
   if (target.absent) return { ok: false, status: 409, error: "この人はすでに欠席になっています" };

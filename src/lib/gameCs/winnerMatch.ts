@@ -105,7 +105,7 @@ export async function handleWinnerMatchReport(req: NextRequest, rules: GameCsRul
         if (absentAction) {
           const on = body.absent !== false;
           const marked = markAbsent(match.players, userId, absentTarget, on, (p) => match.claims?.[p.lineUserId] != null, false, false,
-            { returnedIds: match.returnedIds });
+            { returnedIds: match.returnedIds, redoApproved: match.redoApproved });
           if (!marked.ok) return { status: marked.status, error: marked.error };
           if (on) {
             // 相手を欠席にしたら、その時点で押した人の勝ちで確定する（途中の申告は残さない）

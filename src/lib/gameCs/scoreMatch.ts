@@ -98,7 +98,7 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
           // 追加勝負の途中は、今の回の値を出していない対象者も欠席にできる（押せるのは出し終えた人）
           const pre = evaluateScoreMatch(match.players, cuts);
           const marked = markAbsent(match.players, userId, absentTarget, body.absent !== false,
-            reportedIn(pre), true, match.status === "tiebreak", { returnedIds: match.returnedIds, sameGroup: sameTieGroup(pre) });
+            reportedIn(pre), true, match.status === "tiebreak", { returnedIds: match.returnedIds, redoApproved: match.redoApproved, sameGroup: sameTieGroup(pre) });
           if (!marked.ok) return { status: marked.status, error: marked.error };
           match.players = marked.players;
         } else if (me.absent) {

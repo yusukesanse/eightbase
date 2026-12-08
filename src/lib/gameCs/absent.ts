@@ -66,9 +66,8 @@ export function redoApprovers(ctx: RedoContext, match: MahjongCsMatch, request: 
     return after.status === "reporting" ? Infinity : rank + size - 1;
   };
   const affected = others.filter((p) => p.rank != null
-    // 決勝の欠席者は表彰に載らないので、下がる人に数えない
-    && (ctx.isFinal ? !p.absent && p.rank <= 3 && worst(p.lineUserId) > p.rank : p.rank <= ctx.advance && worst(p.lineUserId) > ctx.advance));
-  if (affected.some((p) => p.absent)) return { error: "結果が変わる人が欠席のため申請できません。管理者に連絡してください" };
+    // 欠席の人（欠席のまま通過している人・決勝で表彰に載らない人）は、外れる人に数えない
+    && !p.absent && (ctx.isFinal ? p.rank <= 3 && worst(p.lineUserId) > p.rank : p.rank <= ctx.advance && worst(p.lineUserId) > ctx.advance));
   if (affected.length > 0) return { ids: affected.map((p) => p.lineUserId), all: true };
   return anyone.length > 0 ? { ids: anyone, all: false } : none;
 }
@@ -80,7 +79,7 @@ export function redoApprovers(ctx: RedoContext, match: MahjongCsMatch, request: 
  * 承認がそろったら条件（行き先に申告なし・期限）を確かめ直し、卓を申告待ちに戻して次の卓へ入れた人を席から外す（reopenMatch）。
  * 申請の値を入れて評価し直すのは呼ぶ側（approved を受け取って続ける。点数の種目は withRedoValue）。
  * 承認・却下は、画面で見ていた申請の requestedAt を付ける（確認している間に差し替えられた値を承認させない）。
- * 戻った人と承認した人は、この卓でほかの人を欠席にできない（returnedIds）。
+ * 承認でやり直した卓では、承認した人が戻った人を欠席にすることだけできる（match.redoApproved。管理者が直すまで残る）。
  */
 export function applyRedo(
   event: Pick<MahjongCsEvent, "entrants" | "eventDate">, rounds: MahjongCsRound[], match: MahjongCsMatch, userId: string,
@@ -140,7 +139,7 @@ export function applyRedo(
   delete match.redoRequest;
   reopenMatch(rounds, match.matchId, event.entrants ?? []);
   match.status = "reporting";
-  match.returnedIds = [...new Set([...(match.returnedIds ?? []), request.lineUserId, ...approvedBy])];
+  match.redoApproved = { lineUserId: request.lineUserId, by: approvedBy };
   return { status: 200, request: done, approved: true };
 }
 

@@ -388,8 +388,10 @@ export interface MahjongCsMatch {
     /** 結果で外れる人が複数いて全員の承認が要るとき、承認し終えた人 */
     approvedBy?: string[];
   };
-  /** 欠席から戻った人（確定前の申告・承認）と、その承認をした人。この卓ではほかの人を欠席にできない */
+  /** 確定前に申告で欠席から戻った人。この卓ではほかの人を欠席にできない */
   returnedIds?: string[];
+  /** 承認でやり直した卓の印（管理者が直すまで残る）。この卓で欠席にできるのは lineUserId（戻った人）だけで、押せるのは by（承認した人）だけ */
+  redoApproved?: { lineUserId: string; by: string[] };
 }
 
 /** CSの1ラウンド（予選/準決/決勝） */
