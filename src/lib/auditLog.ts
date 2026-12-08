@@ -31,6 +31,8 @@ export type AuditEventType =
   | "cs.entryClosed" // CS参加受付の締切・キャンセル待ちの繰り上げ
   | "cs.generated" // CS予選の自動生成（確定日到来・システム）
   | "cs.matchEdited" // CS試合結果の管理者修正
+  | "cs.playerAbsent" // CS当日、同卓の人が来ない人を欠席にした（actor＝押した人）
+  | "cs.playerAbsentCleared" // CSの欠席の取り消し
   | "cs.reset" // CSブラケットの管理者リセット
   | "table.completed" // 卓の集計確定（利用者申告が揃った）
   | "table.adminCreated" // 管理者が卓を新規作成（紙で付けた結果の後入力など）

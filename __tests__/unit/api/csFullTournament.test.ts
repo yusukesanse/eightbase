@@ -15,6 +15,9 @@ import { PATCH as POKER } from "@/app/api/poker/cs/match/route";
 import { PATCH as DARTS } from "@/app/api/darts/cs/match/route";
 import { PATCH as BILLIARDS } from "@/app/api/billiards/cs/match/route";
 import { handleAdminCsPatch } from "@/lib/gameCs/admin";
+import { toPublicCs } from "@/lib/gameCs/publicCs";
+import { writeAuditLog } from "@/lib/auditLog";
+import type { MahjongCsEvent } from "@/types";
 import { requireGameUser } from "@/lib/auth";
 import { getDb } from "@/lib/firebaseAdmin";
 import { BILLIARDS_CS_RULES, DARTS_CS_RULES, MAHJONG_CS_RULES, POKER_CS_RULES, type GameCsRules } from "@/lib/gameCsRules";
@@ -304,6 +307,251 @@ describe("B4. 最後の申告が2人ほぼ同時でも、次の卓に勝者が�
     const ids = playerIds(db, kit, next);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toHaveLength(nextBefore.length + advance);
+  });
+});
+
+describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がいても卓が確定する", () => {
+  type AbsentPlayer = Match["players"][number] & { absent?: boolean; absentBy?: string };
+  const player = (db: Db, kit: Kit, matchId: string, id: string) =>
+    match(db, kit, matchId).players.find((p) => p.lineUserId === id) as AbsentPlayer;
+  const absent = (kit: Kit, uid: string, matchId: string, target: string | number, on = true) =>
+    send(kit, uid, matchId, { action: "absent", absent: on, ...(typeof target === "number" ? { targetIndex: target } : { targetUserId: target }) });
+  const absentOk = async (kit: Kit, uid: string, matchId: string, target: string | number, on = true) => {
+    const res = await absent(kit, uid, matchId, target, on);
+    const json = await res.json();
+    if (res.status !== 200) throw new Error(`${uid} の欠席操作（${matchId}）が ${res.status}: ${JSON.stringify(json)}`);
+    return json as { status: string; eventStatus?: string; completed?: boolean };
+  };
+  // 上位2名通過の3人卓×2（通過人数が出席者より多くなる形を作れる）
+  const poker2: Kit = {
+    name: "ポーカー", rules: POKER_CS_RULES, patch: POKER, seeds: [],
+    ids: ["x1", "x2", "x3", "y1", "y2", "y3"], tables: darts.tables, first: darts.first,
+  };
+  beforeEach(() => (writeAuditLog as jest.Mock).mockClear());
+
+  test.each(KITS)("$name: 1人欠席で確定する。欠席者は最下位で、勝ち上がらない。誰が押したかを残し、監査ログを書く", async (kit) => {
+    const db = await start(kit);
+    const { matchId, players, body, next, nextBefore, advance } = kit.first;
+    const last = players[players.length - 1];
+    await reportAll(kit, matchId, players.slice(0, -1), body);
+    expect(match(db, kit, matchId).status).toBe("reporting");
+    (writeAuditLog as jest.Mock).mockClear(); // 編成確定の監査ログを除く
+    const res = await absent(kit, players[0], matchId, last);
+    expect(res.status).toBe(200);
+    expect(match(db, kit, matchId).status).toBe("completed");
+    expect(player(db, kit, matchId, last)).toMatchObject({ absent: true, absentBy: players[0], rank: players.length });
+    // 並びは席順（札の席が先のこともある）なので、顔ぶれだけ比べる
+    expect(playerIds(db, kit, next).sort()).toEqual([...nextBefore, ...players.slice(0, advance)].sort());
+    expect(writeAuditLog).toHaveBeenCalledTimes(1);
+    expect(writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: "cs.playerAbsent", actor: players[0], gameCategory: kit.rules.game,
+      meta: { game: kit.rules.game, csEventId: "cs1", matchId, targetUserId: last },
+    }));
+  });
+
+  test("麻雀: 欠席者がいる卓は合計10万点を確かめない。出席者は持ち点順、欠席者は持ち点なしの最下位", async () => {
+    const db = await start(mahjong);
+    await ok(mahjong, "a1", "A", { points: 12000 });
+    await ok(mahjong, "a2", "A", { points: 50000 });
+    await ok(mahjong, "a3", "A", { points: 30000 });
+    expect((await absentOk(mahjong, "a2", "A", "a4")).completed).toBe(true);
+    expect(match(db, mahjong, "A").players.map((p) => [p.lineUserId, p.points, p.rank])).toEqual(
+      [["a2", 50000, 1], ["a3", 30000, 2], ["a1", 12000, 3], ["a4", null, 4]]);
+    expect(playerIds(db, mahjong, "F")).toEqual(["a2", "a3"]);
+  });
+
+  test("麻雀: 欠席者がいても、出席者どうしの同点は着順を選ぶまで確定しない", async () => {
+    const db = await start(mahjong);
+    for (const id of ["a1", "a2", "a3"]) await ok(mahjong, id, "A", { points: 30000 });
+    expect((await absentOk(mahjong, "a1", "A", "a4")).completed).toBe(false);
+    expect(match(db, mahjong, "A").status).toBe("tiebreak");
+    for (const [i, id] of ["a1", "a2", "a3"].entries()) await ok(mahjong, id, "A", { tieRank: 3 - i, tiebreakRound: 1 });
+    expect(match(db, mahjong, "A").players.map((p) => [p.lineUserId, p.rank])).toEqual([["a3", 1], ["a2", 2], ["a1", 3], ["a4", 4]]);
+  });
+
+  test.each([mahjong, poker, darts])("$name: 申告済みの人は欠席にできない（409）。自分が未申告の人は押せない（409）。卓にいない人は 403", async (kit) => {
+    const db = await start(kit);
+    const { matchId, players: [a, b, c], body } = kit.first;
+    (writeAuditLog as jest.Mock).mockClear(); // 編成確定の監査ログを除く
+    // a は未申告なので押せない
+    expect((await absent(kit, a, matchId, c)).status).toBe(409);
+    await ok(kit, a, matchId, body(0));
+    await ok(kit, b, matchId, body(1));
+    // b は申告済みなので欠席にできない
+    const res = await absent(kit, a, matchId, b);
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("申告済みの人は欠席にできません");
+    // 自分は欠席にできない・卓にいない人は操作できない・対象が卓にいない
+    expect((await absent(kit, a, matchId, a)).status).toBe(400);
+    expect((await absent(kit, "outsider", matchId, c)).status).toBe(403);
+    expect((await absent(kit, a, matchId, "outsider")).status).toBe(400);
+    expect(match(db, kit, matchId).players.every((p) => !(p as AbsentPlayer).absent)).toBe(true);
+    expect(writeAuditLog).not.toHaveBeenCalled();
+  });
+
+  test.each([mahjong, poker, darts])("$name: 欠席にされた本人が申告すると欠席は外れる。同卓の人は取り消せる（監査ログあり）", async (kit) => {
+    const db = await start(kit);
+    const { matchId, players, body } = kit.first;
+    const [a, b] = players;
+    const last = players[players.length - 1];
+    await ok(kit, a, matchId, body(0));
+    // 画面は相手の ID を持たないので、卓の中の並び位置で指す
+    await absentOk(kit, a, matchId, players.length - 1);
+    expect(player(db, kit, matchId, last)).toMatchObject({ absent: true, absentBy: a });
+    // 欠席の人は他人を欠席にできない
+    expect((await absent(kit, last, matchId, b)).status).toBe(409);
+
+    // 取り消し（まだ申告していない b でもできる）
+    (writeAuditLog as jest.Mock).mockClear();
+    await absentOk(kit, b, matchId, last, false);
+    expect(player(db, kit, matchId, last)).not.toHaveProperty("absent");
+    expect(player(db, kit, matchId, last)).not.toHaveProperty("absentBy");
+    expect(writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: "cs.playerAbsentCleared", actor: b, meta: { game: kit.rules.game, csEventId: "cs1", matchId, targetUserId: last },
+    }));
+    // 欠席でない人の取り消しは 409
+    expect((await absent(kit, a, matchId, last, false)).status).toBe(409);
+
+    // もう一度欠席にして、遅れて来た本人が申告する
+    await absentOk(kit, a, matchId, last);
+    await ok(kit, last, matchId, body(players.length - 1));
+    expect(player(db, kit, matchId, last)).not.toHaveProperty("absent");
+    expect(match(db, kit, matchId).status).toBe("reporting");
+    for (const [i, id] of players.entries()) if (i > 0 && id !== last) await ok(kit, id, matchId, body(i));
+    expect(match(db, kit, matchId).status).toBe("completed");
+    expect(player(db, kit, matchId, last).rank).toBe(players.length);
+  });
+
+  test.each([mahjong, poker2, darts])("$name: 通過人数より出席者が少ないと、欠席者は欠席のまま次の卓へ進み、次の卓でも欠席。優勝・表彰台には入らない", async (kit) => {
+    const db = await start(kit);
+    const body = (i: number) => (kit === mahjong ? { points: [40000, 30000, 20000, 10000][i] } : { points: (4 - i) * 100 });
+    const [A, B] = kit.tables.map((t) => t.playerIds);
+    const [mA, mB] = kit.tables.map((t) => t.id);
+    // 予選1: a だけ来た → 残りを欠席にすると確定し、2位通過の枠に欠席者（席順で先の人）が入る
+    await ok(kit, A[0], mA, body(0));
+    for (const id of A.slice(1)) await absentOk(kit, A[0], mA, id);
+    expect(match(db, kit, mA).status).toBe("completed");
+    expect(match(db, kit, mA).players.map((p) => [p.lineUserId, p.rank])).toEqual(A.map((id, i) => [id, i + 1]));
+    expect(playerIds(db, kit, "F")).toEqual([A[0], A[1]]);
+    expect(player(db, kit, "F", A[1])).toMatchObject({ absent: true, absentBy: "carried" });
+    expect(player(db, kit, "F", A[0])).not.toHaveProperty("absent");
+
+    // 予選2 が確定して決勝の席がそろっても、持ち越した欠席は消えない
+    await reportAll(kit, mB, B, body);
+    expect(playerIds(db, kit, "F")).toEqual([A[0], A[1], B[0], B[1]]);
+    expect(player(db, kit, "F", A[1])).toMatchObject({ absent: true, absentBy: "carried" });
+    expect(match(db, kit, "F").status).toBe("reporting");
+
+    // 決勝: 出席の3人だけで確定する（麻雀は合計を見ない）。欠席者は最下位で、優勝にも表彰台にも入らない
+    await ok(kit, B[1], "F", body(0));
+    await ok(kit, A[0], "F", body(1));
+    const last = await ok(kit, B[0], "F", body(2));
+    expect(last.eventStatus ?? last.status).toBe("finished");
+    expect(player(db, kit, "F", A[1])).toMatchObject({ absent: true, rank: 4, points: null });
+    expect(ev(db, kit)).toMatchObject({ status: "finished", championId: B[1] });
+    if (kit.rules.writesPodium) expect(ev(db, kit).podium).toEqual({ gold: B[1], silver: A[0], bronze: B[0] });
+  });
+
+  test("ダーツ: 決勝に出席者が2人しかいなければ、銅は null（欠席者を表彰しない）", async () => {
+    const db = await start(darts);
+    for (const [m, [a, b, c]] of [["X", ["x1", "x2", "x3"]], ["Y", ["y1", "y2", "y3"]]] as const) {
+      await ok(darts, a, m, { points: 100 });
+      await absentOk(darts, a, m, b);
+      await absentOk(darts, a, m, c);
+    }
+    expect(playerIds(db, darts, "F")).toEqual(["x1", "x2", "y1", "y2"]);
+    await ok(darts, "x1", "F", { points: 10 });
+    expect((await ok(darts, "y1", "F", { points: 20 })).eventStatus).toBe("finished");
+    expect(ev(db, darts)).toMatchObject({ status: "finished", championId: "y1", podium: { gold: "y1", silver: "x1", bronze: null } });
+  });
+
+  describe("ビリヤード", () => {
+    const agree = (matchId: string, p1: string, p2: string, winnerId: string) => reportAll(billiards, matchId, [p1, p2], () => ({ winnerId }));
+    const toSemis = async () => {
+      const db = await start(billiards);
+      await agree("A", "a1", "a2", "a1");
+      await agree("B", "b1", "b2", "b1");
+      await agree("C", "c1", "c2", "c1");
+      await agree("D", "d1", "d2", "d1");
+      (writeAuditLog as jest.Mock).mockClear();
+      return db;
+    };
+
+    test("自分が申告していなくても相手を欠席にでき、その時点で押した人の勝ちで確定する", async () => {
+      const db = await start(billiards);
+      expect(await absentOk(billiards, "a2", "A", "a1")).toMatchObject({ status: "completed" });
+      expect(match(db, billiards, "A").players.map((p) => [p.lineUserId, p.rank])).toEqual([["a1", 2], ["a2", 1]]);
+      expect(player(db, billiards, "A", "a1")).toMatchObject({ absent: true, absentBy: "a2" });
+      expect(match(db, billiards, "A").claims).toBeUndefined();
+      expect(playerIds(db, billiards, "S1")).toEqual(["a2"]);
+    });
+
+    test("申告済みの相手は欠席にできない（409）", async () => {
+      const db = await start(billiards);
+      await ok(billiards, "a2", "A", { winner: "me" });
+      expect((await absent(billiards, "a1", "A", "a2")).status).toBe(409);
+      expect(match(db, billiards, "A").status).toBe("reporting");
+    });
+
+    test("準決勝の敗者が欠席なら、3位決定戦は相手1人の申告（自分の勝ち）だけで確定する", async () => {
+      const db = await toSemis();
+      await absentOk(billiards, "a1", "S1", "b1");
+      await agree("S2", "c1", "d1", "c1");
+      expect(playerIds(db, billiards, "T")).toEqual(["b1", "d1"]);
+      expect(player(db, billiards, "T", "b1")).toMatchObject({ absent: true, absentBy: "carried" });
+      expect(match(db, billiards, "T").status).toBe("reporting");
+      // 欠席の相手の勝ちは選べない
+      expect((await send(billiards, "d1", "T", { winner: "opponent" })).status).toBe(400);
+      expect((await ok(billiards, "d1", "T", { winner: "me" })).status).toBe("completed");
+      await agree("F", "a1", "c1", "c1");
+      expect(ev(db, billiards)).toMatchObject({ status: "finished", championId: "c1", podium: { gold: "c1", silver: "a1", bronze: "d1" } });
+    });
+
+    test("持ち越しの欠席は、本人が申告すれば外れる。同卓の人も取り消せる", async () => {
+      const db = await toSemis();
+      await absentOk(billiards, "a1", "S1", "b1");
+      await agree("S2", "c1", "d1", "c1");
+      // 相手が取り消す → 2人の申告がそろうまで確定しない
+      await absentOk(billiards, "d1", "T", "b1", false);
+      expect(player(db, billiards, "T", "b1")).not.toHaveProperty("absent");
+      expect(writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({ eventType: "cs.playerAbsentCleared", actor: "d1" }));
+      expect((await ok(billiards, "d1", "T", { winner: "me" })).status).toBe("reporting");
+      expect((await ok(billiards, "b1", "T", { winner: "opponent" })).status).toBe("completed");
+    });
+
+    test("持ち越しで欠席の本人が遅れて来て申告すると、欠席が外れて通常の2人申告に戻る", async () => {
+      const db = await toSemis();
+      await absentOk(billiards, "a1", "S1", "b1");
+      await agree("S2", "c1", "d1", "c1");
+      expect((await ok(billiards, "b1", "T", { winner: "me" })).status).toBe("reporting");
+      expect(player(db, billiards, "T", "b1")).not.toHaveProperty("absent");
+      expect((await ok(billiards, "d1", "T", { winner: "opponent" })).status).toBe("completed");
+      expect(player(db, billiards, "T", "b1").rank).toBe(1);
+    });
+
+    test("3位決定戦が両者欠席なら自動で確定し、決勝が終わると銅 null で finished になる", async () => {
+      const db = await toSemis();
+      await absentOk(billiards, "a1", "S1", "b1");
+      expect(match(db, billiards, "T").status).toBe("reporting");
+      await absentOk(billiards, "c1", "S2", "d1");
+      // 席がそろった時点で全員欠席 → 申告なしで確定（席順で順位を付ける）
+      expect(match(db, billiards, "T")).toMatchObject({ status: "completed" });
+      expect(match(db, billiards, "T").players.map((p) => [p.lineUserId, p.rank, (p as AbsentPlayer).absent])).toEqual([["b1", 1, true], ["d1", 2, true]]);
+      expect(ev(db, billiards).status).toBe("running");
+      expect(await agree("F", "a1", "c1", "a1")).toEqual({ success: true, status: "completed", eventStatus: "finished" });
+      expect(ev(db, billiards)).toMatchObject({ status: "finished", championId: "a1", podium: { gold: "a1", silver: "c1", bronze: null } });
+    });
+  });
+
+  test("公開DTOは欠席かどうかだけ返す（誰が押したか・lineUserId は返さない）", async () => {
+    const db = await start(poker);
+    await ok(poker, "p1", "P", { points: 100 });
+    await absentOk(poker, "p1", "P", "p3");
+    const dto = toPublicCs(ev(db, poker) as unknown as MahjongCsEvent, "p2", POKER_CS_RULES);
+    const players = dto.rounds[0].matches[0].players as { displayName: string; absent?: boolean }[];
+    expect(players.map((p) => [p.displayName, p.absent === true])).toEqual([["p1", false], ["p2", false], ["p3", true]]);
+    expect("absent" in players[0]).toBe(false);
+    expect(JSON.stringify(dto)).not.toMatch(/absentBy|lineUserId/);
   });
 });
 

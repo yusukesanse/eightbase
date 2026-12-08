@@ -30,7 +30,7 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
     : (legacyEntered ? { state: "confirmed" as const, waitlistPosition: null } : null);
   const seedIds = new Set(event.entrants.filter((e) => e.seed).map((e) => e.lineUserId));
   const player = (
-    p: { lineUserId: string; displayName: string; pictureUrl?: string; points?: number | null; rank?: number | null },
+    p: { lineUserId: string; displayName: string; pictureUrl?: string; points?: number | null; rank?: number | null; absent?: boolean },
     claims?: Record<string, string>,
   ) => {
     // 旧形式のビリヤードは結果が won にある（rank はリーグのシード順位）。表示だけ着順に直す
@@ -43,6 +43,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
       rank: legacyRank !== undefined ? legacyRank : p.rank ?? null,
       seed: seedIds.has(p.lineUserId),
       isMe: p.lineUserId === userId,
+      // 欠席かどうかだけ返す（誰が押したかは返さない）
+      ...(p.absent ? { absent: true } : {}),
       // 勝者申告: 申告済みかだけ返す（誰を勝者にしたかは返さない）
       ...(winner && manual ? { claimed: claims?.[p.lineUserId] != null } : {}),
     };

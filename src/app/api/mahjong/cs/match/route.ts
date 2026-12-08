@@ -5,7 +5,9 @@ import { isProduction } from "@/lib/env";
 import { advanceCsRound, isRoundComplete, validateCsMatch } from "@/lib/mahjongCs";
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import { isManualCs } from "@/lib/mahjongCsEntry";
-import { evaluateMahjongMatch, mahjongTotalMessage, tieRankOptions, withTiebreak } from "@/lib/gameCsMatch";
+import { absentTargetId, evaluateMahjongMatch, mahjongTotalMessage, markAbsent, present, tieRankOptions, withTiebreak } from "@/lib/gameCsMatch";
+import { writeAbsentAudit } from "@/lib/gameCs/absent";
+import { MAHJONG_CS_RULES } from "@/lib/gameCsRules";
 import { MAHJONG_TABLE_TOTAL, type MahjongCsEvent, type MahjongCsMatch } from "@/types";
 
 export const dynamic = "force-dynamic";
@@ -40,11 +42,13 @@ const std = (n: number, rank: number) => (STD[n] ?? STD[4])[rank - 1] ?? 0;
  * - 着順を選んでいる間（tiebreak）: 同点の人が、同点の人の中での着順を選ぶ。回番号が今の回と違えば古い画面からの送信
  *   （ポーカー・ダーツの追加勝負と同じ考え方）。持ち点だけの送信もここで 409 になる。
  * - それ以外: 持ち点だけ。着順は全員そろった時点で持ち点から付ける（送られた rank は使わない）。
+ * - 欠席にされた本人が遅れて来て申告: 卓が着順選びの途中でも持ち点として入れ、欠席を外す。
  */
 function applyManualReport(
   match: MahjongCsMatch, userId: string, body: { points?: unknown; tieRank?: unknown; tiebreakRound?: unknown } | null, isDemo: boolean,
 ): { status: 400 | 409; error: string } | null {
-  if (match.status === "tiebreak") {
+  const absent = match.players.find((p) => p.lineUserId === userId)?.absent === true;
+  if (match.status === "tiebreak" && !absent) {
     const pre = evaluateMahjongMatch(match.players);
     const level = pre.tiebreakLevel[userId];
     if (!level) return { status: 409, error: "着順を選ぶ対象ではありません" };
@@ -58,7 +62,7 @@ function applyManualReport(
   if (!Number.isInteger(points) || points % 100 !== 0 || points < -200000 || points > 200000) {
     return { status: 400, error: "点数は100点単位の整数で入力してください" };
   }
-  match.players = match.players.map((p) => (p.lineUserId === userId ? { ...p, points } : p));
+  match.players = match.players.map((p) => (p.lineUserId === userId ? { ...present(p), points } : p));
   if (isDemo && match.players.length === 4) {
     // DEV-ONLY デモ補完: 自分の申告値はそのまま、同卓のダミーへ残りを重ならないよう配る（合計100,000）
     const rest = MAHJONG_TABLE_TOTAL - points;
@@ -92,6 +96,9 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "matchId は必須です" }, { status: 400 });
     }
     const auto = body?.auto === true;
+    // 新方式だけ: { action: "absent", targetUserId | targetIndex, absent } で同卓の人が来ない人を欠席にできる
+    const absentAction = body?.action === "absent";
+    let absentTarget: string | undefined;
 
     const db = getDb();
     const ref = db.collection("mahjongCsEvents").doc(csEventId);
@@ -141,8 +148,16 @@ export async function PATCH(req: NextRequest) {
         match.players = match.players.map((p, i) => ({ ...p, rank: i + 1, points: std(n, i + 1) }));
       } else if (manual) {
         if (!iAmIn) return { status: 403 as const, error: "自分が参加していない卓は申告できません" };
-        const rejected = applyManualReport(match, userId, body, isDemo);
-        if (rejected) return rejected;
+        if (absentAction) {
+          // 来ない人を欠席にする／取り消す（押す人は申告済みであること）。このあとの判定は申告と同じ
+          absentTarget = absentTargetId(match.players, body);
+          const marked = markAbsent(match.players, userId, absentTarget, body.absent !== false, (p) => p.points != null, true);
+          if (!marked.ok) return { status: marked.status, error: marked.error };
+          match.players = marked.players;
+        } else {
+          const rejected = applyManualReport(match, userId, body, isDemo);
+          if (rejected) return rejected;
+        }
       } else {
         // 旧方式の自己申告: 自分の点数＋順位のみ。同卓者であること必須（他人の結果は操作不可）。
         if (!iAmIn) return { status: 403 as const, error: "自分が参加していない卓は申告できません" };
@@ -240,6 +255,9 @@ export async function PATCH(req: NextRequest) {
 
     if (result.status !== 200) {
       return NextResponse.json({ error: result.error }, { status: result.status });
+    }
+    if (absentAction && absentTarget) {
+      await writeAbsentAudit(MAHJONG_CS_RULES, userId, csEventId, matchId, absentTarget, body.absent !== false);
     }
     return NextResponse.json({
       success: true,

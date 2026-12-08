@@ -1,7 +1,9 @@
 /**
  * 点数を申告する種目（ポーカー・ダーツ）のCS申告。各自が自分の値だけを送り、卓の全員がそろったら確定。
  * 通過の境目（決勝は金銀銅の境目）に同点があれば、その人たちだけ追加勝負の値を送る。
- * 並行申告の取りこぼしを防ぐため transaction 内で更新する。麻雀は /api/mahjong/cs/match（持ち点＋着順）。
+ * 同じ PATCH に { action: "absent", targetUserId | targetIndex, absent } を送ると、同卓の人が来ない人を欠席にできる
+ *（欠席者はその卓で最下位。値が無くても卓の確定を妨げない）。欠席にされた本人が申告すれば欠席は外れる。
+ * 並行申告の取りこぼしを防ぐため transaction 内で更新する。麻雀は /api/mahjong/cs/match。
  */
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/firebaseAdmin";
@@ -9,7 +11,8 @@ import { requireGameUser } from "@/lib/auth";
 import { isProduction } from "@/lib/env";
 import { isManualCs } from "@/lib/mahjongCsEntry";
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
-import { cutsFor, evaluateScoreMatch, podiumOf, withTiebreak } from "@/lib/gameCsMatch";
+import { absentTargetId, cutsFor, evaluateScoreMatch, markAbsent, podiumOf, present, withTiebreak } from "@/lib/gameCsMatch";
+import { writeAbsentAudit } from "@/lib/gameCs/absent";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent } from "@/types";
 
@@ -23,6 +26,7 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
     const csEventId: unknown = body?.csEventId;
     const matchId: unknown = body?.matchId;
     const auto = body?.auto === true;
+    const absentAction = body?.action === "absent";
     // 画面で見ていた卓の状態。送られたときだけ照合する（シートを開いている間に追加勝負へ変わった値を終了時の値として保存しない）
     const expectedStatus: unknown = body?.expectedStatus;
     // csEventId は doc パス。厳格に検証（インジェクション対策）。
@@ -31,13 +35,14 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
     }
     if (typeof matchId !== "string" || !matchId) return NextResponse.json({ error: "matchId は必須です" }, { status: 400 });
     const points = Number(body?.points);
-    if (!auto && (!Number.isInteger(points) || points < 0 || points > MAX_POINTS)) {
+    if (!auto && !absentAction && (!Number.isInteger(points) || points < 0 || points > MAX_POINTS)) {
       return NextResponse.json({ error: `${rules.scoreLabel}は0〜1,000,000の整数で入力してください` }, { status: 400 });
     }
 
     const db = getDb();
     const ref = db.collection(rules.collection).doc(csEventId);
     const now = new Date().toISOString();
+    let absentTarget: string | undefined;
     const result = await db.runTransaction(async (tx) => {
       const doc = await tx.get(ref);
       if (!doc.exists) return { status: 404 as const, error: "CSが見つかりません" };
@@ -63,10 +68,18 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
         match.players = match.players.map((p, i) => ({ ...p, points: (match.players.length - i) * 1000 }));
       } else {
         // 自己申告: 同卓者であること必須（他人の結果は操作不可）。
-        if (!match.players.some((p) => p.lineUserId === userId)) {
-          return { status: 403 as const, error: "自分が参加していない卓は申告できません" };
-        }
-        if (match.status === "tiebreak") {
+        const me = match.players.find((p) => p.lineUserId === userId);
+        if (!me) return { status: 403 as const, error: "自分が参加していない卓は申告できません" };
+        if (absentAction) {
+          // 来ない人を欠席にする／取り消す。このあとの判定は申告と同じ（最後の未申告者を欠席にした時点で卓が確定する）
+          absentTarget = absentTargetId(match.players, body);
+          const marked = markAbsent(match.players, userId, absentTarget, body.absent !== false, (p) => p.points != null, true);
+          if (!marked.ok) return { status: marked.status, error: marked.error };
+          match.players = marked.players;
+        } else if (me.absent) {
+          // 欠席にされた本人が遅れて来て申告: 卓が追加勝負中でも本来の値として入れ、欠席を外す
+          match.players = match.players.map((p) => (p.lineUserId === userId ? { ...present(p), points } : p));
+        } else if (match.status === "tiebreak") {
           const pre = evaluateScoreMatch(match.players, cuts);
           const level = pre.tiebreakLevel[userId];
           if (!level) return { status: 409 as const, error: `${rules.tiebreakLabel}の対象ではありません` };
@@ -91,7 +104,8 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
         status = done.status;
         if (status === "finished") {
           championId = done.championId ?? null;
-          if (rules.writesPodium) extra.podium = podiumOf(match.players);
+          // 表彰は「いま申告した卓」ではなく決勝卓から（欠席の連鎖で、予選の申告から大会が終わることがある）
+          if (rules.writesPodium) extra.podium = podiumOf(nextRounds[nextRounds.length - 1].matches[0].players);
         }
       }
       tx.update(ref, { rounds: nextRounds, status, ...(status === "finished" ? { championId } : {}), ...extra, updatedAt: now });
@@ -99,6 +113,7 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
       return { status: 200 as const, matchStatus: ev.status, eventStatus: status };
     });
     if (result.status !== 200) return NextResponse.json({ error: result.error }, { status: result.status });
+    if (absentAction && absentTarget) await writeAbsentAudit(rules, userId, csEventId, matchId, absentTarget, body.absent !== false);
     return NextResponse.json({ success: true, status: result.matchStatus, eventStatus: result.eventStatus });
   } catch (error) {
     console.error(`[${rules.game}/cs/match] PATCH error:`, error);

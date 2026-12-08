@@ -10,12 +10,16 @@ import { isProduction } from "@/lib/env";
 import { isManualCs } from "@/lib/mahjongCsEntry";
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import { claimWinner, settleWinner, winnerPodium } from "@/lib/gameCsWinnerMatch";
+import { absentTargetId, markAbsent } from "@/lib/gameCsMatch";
+import { writeAbsentAudit } from "@/lib/gameCs/absent";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent } from "@/types";
 
 /**
  * body: { csEventId, matchId, winnerId } または { csEventId, matchId, winner: "me" | "opponent" }
  * 画面は相手の lineUserId を持たない（公開DTOが落としている）ので、me / opponent をここで解決する。
+ * { action: "absent", targetUserId | targetIndex, absent } は欠席: 来ない相手を欠席にすると、その時点で押した人の勝ちで確定する
+ *（押す人の申告は要らない。申告済みの相手は欠席にできない）。相手が欠席（持ち越しを含む）の試合は、出席者1人の「自分の勝ち」だけで確定する。
  */
 export async function handleWinnerMatchReport(req: NextRequest, rules: GameCsRules): Promise<NextResponse> {
   try {
@@ -25,6 +29,7 @@ export async function handleWinnerMatchReport(req: NextRequest, rules: GameCsRul
     const csEventId: unknown = body?.csEventId;
     const matchId: unknown = body?.matchId;
     const auto = body?.auto === true;
+    const absentAction = body?.action === "absent";
     const expectedStatus: unknown = body?.expectedStatus;
     // csEventId は doc パス。厳格に検証（インジェクション対策）。
     if (typeof csEventId !== "string" || !/^[A-Za-z0-9_-]+$/.test(csEventId)) {
@@ -33,13 +38,14 @@ export async function handleWinnerMatchReport(req: NextRequest, rules: GameCsRul
     if (typeof matchId !== "string" || !matchId) return NextResponse.json({ error: "matchId は必須です" }, { status: 400 });
     const side: unknown = body?.winner;
     const winnerIdIn: unknown = body?.winnerId;
-    if (!auto && side !== "me" && side !== "opponent" && (typeof winnerIdIn !== "string" || !winnerIdIn)) {
+    if (!auto && !absentAction && side !== "me" && side !== "opponent" && (typeof winnerIdIn !== "string" || !winnerIdIn)) {
       return NextResponse.json({ error: "勝った人を選んでください" }, { status: 400 });
     }
 
     const db = getDb();
     const ref = db.collection(rules.collection).doc(csEventId);
     const now = new Date().toISOString();
+    let absentTarget: string | undefined;
     const result = await db.runTransaction(async (tx) => {
       const doc = await tx.get(ref);
       if (!doc.exists) return { status: 404 as const, error: "CSが見つかりません" };
@@ -67,12 +73,29 @@ export async function handleWinnerMatchReport(req: NextRequest, rules: GameCsRul
         if (!match.players.some((p) => p.lineUserId === userId)) {
           return { status: 403 as const, error: "自分が参加していない卓は申告できません" };
         }
-        const winnerId = side === "me" ? userId
-          : side === "opponent" ? match.players.find((p) => p.lineUserId !== userId)?.lineUserId
-          : winnerIdIn as string;
-        const claimed = claimWinner(match, userId, winnerId ?? "");
-        if (!claimed.ok) return { status: 400 as const, error: "勝った人は同じ卓の2人から選んでください" };
-        round.matches[mi] = claimed.match;
+        if (absentAction) {
+          absentTarget = absentTargetId(match.players, body);
+          const on = body.absent !== false;
+          const marked = markAbsent(match.players, userId, absentTarget, on, (p) => match.claims?.[p.lineUserId] != null, false);
+          if (!marked.ok) return { status: marked.status, error: marked.error };
+          if (on) {
+            // 相手を欠席にしたら、その時点で押した人の勝ちで確定する（途中の申告は残さない）
+            const { claims: _claims, ...rest } = match;
+            round.matches[mi] = { ...rest, status: "completed", players: settleWinner(marked.players, userId) };
+          } else {
+            round.matches[mi] = { ...match, players: marked.players };
+          }
+        } else {
+          const winnerId = side === "me" ? userId
+            : side === "opponent" ? match.players.find((p) => p.lineUserId !== userId)?.lineUserId
+            : winnerIdIn as string;
+          const claimed = claimWinner(match, userId, winnerId ?? "");
+          if (!claimed.ok) {
+            return { status: 400 as const, error: claimed.reason === "absentOpponent"
+              ? "相手は欠席です。自分の勝ちだけ申告できます" : "勝った人は同じ卓の2人から選んでください" };
+          }
+          round.matches[mi] = claimed.match;
+        }
       }
 
       const matchStatus = round.matches[mi].status;
@@ -91,6 +114,7 @@ export async function handleWinnerMatchReport(req: NextRequest, rules: GameCsRul
       return { status: 200 as const, matchStatus, eventStatus: status };
     });
     if (result.status !== 200) return NextResponse.json({ error: result.error }, { status: result.status });
+    if (absentAction && absentTarget) await writeAbsentAudit(rules, userId, csEventId, matchId, absentTarget, body.absent !== false);
     return NextResponse.json({ success: true, status: result.matchStatus, eventStatus: result.eventStatus });
   } catch (error) {
     console.error(`[${rules.game}/cs/match] PATCH error:`, error);

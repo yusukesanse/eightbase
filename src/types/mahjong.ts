@@ -361,8 +361,12 @@ export interface MahjongCsMatchPlayer {
   pictureUrl?: string;
   points: number | null;
   rank: number | null;
-  /** 同点の追加勝負の値（1回目・2回目…）。麻雀は使わない */
+  /** 同点の追加勝負の値（1回目・2回目…）。麻雀（新方式）は同点の人が選んだ着順 */
   tiebreakPoints?: number[];
+  /** 欠席（同卓の人が押す）。その卓で最下位になり、値が無くても卓の確定を妨げない */
+  absent?: boolean;
+  /** 欠席を押した人の lineUserId。欠席のまま勝ち上がって次の卓でも欠席になった人は "carried" */
+  absentBy?: string;
 }
 
 /** CSの1試合（1卓=1半荘） */

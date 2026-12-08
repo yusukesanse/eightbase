@@ -164,41 +164,57 @@ export function applyCompletedMatch(
   const next = clone(rounds);
   const found = findMatch(next, matchId);
   if (!found) throw new Error("MATCH_NOT_FOUND");
-  const { ri, match } = found;
-  if (match.status !== "completed") throw new Error("MATCH_NOT_COMPLETED");
-
-  // 終了は「決勝が確定」かつ「3位決定戦（あれば）が確定」。優勝は確定した卓ではなく決勝の1位から出す
-  // （3位決定戦が最後に確定しても、その勝者を優勝にしない）。3位決定戦が無い種目は今までと同じ。
-  if (ri === next.length - 1 || next[ri].type === "third") {
-    const final = next[next.length - 1].matches[0];
-    const finished = final?.status === "completed"
-      && next.every((r) => r.type !== "third" || r.matches.every((m) => m.status === "completed"));
-    const champ = final?.players.find((p) => p.rank === 1);
-    return { rounds: next, finished, ...(finished && champ ? { championId: champ.lineUserId } : {}) };
-  }
+  if (found.match.status !== "completed") throw new Error("MATCH_NOT_COMPLETED");
 
   const byId = new Map(entrants.map((e) => [e.lineUserId, e]));
-  const ranked = [...match.players].sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
-  // 行き先は後ろのラウンドすべてから探す（敗者の札は3位決定戦へ、勝者の札はその先の決勝へ入る）
-  const targets = next.slice(ri + 1).flatMap((r) => r.matches).filter((target) =>
-    (target.seats ?? []).some((s) => isTicketSeat(s) && s.fromMatchId === matchId));
-  // 勝者を申告する種目は確定まで points が空なので、申告（claims）が1件でもあれば「結果が入っている」とみなす
-  if (targets.some((target) => target.players.some((p) => p.points != null)
-    || Object.keys(target.claims ?? {}).length > 0)) {
-    throw new Error("DOWNSTREAM_REPORTED");
-  }
-  for (const target of targets) {
-    for (const s of target.seats ?? []) {
-      if (!isTicketSeat(s) || s.fromMatchId !== matchId) continue;
-      s.lineUserId = ranked[s.place - 1]?.lineUserId;
+  // 欠席のまま勝ち上がった人で席がそろい、全員欠席になった卓は申告なしで確定し、その先へ続けて流す。
+  // 行き先は必ず後ろのラウンドの卓で、同じ卓を積むのは確定させた1回だけなので、この繰り返しは必ず終わる。
+  const queue = [matchId];
+  while (queue.length > 0) {
+    const { ri, match } = findMatch(next, queue.shift()!)!;
+    // 決勝と3位決定戦は行き先が無い
+    if (ri === next.length - 1 || next[ri].type === "third") continue;
+    const ranked = [...match.players].sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
+    // 行き先は後ろのラウンドすべてから探す（敗者の札は3位決定戦へ、勝者の札はその先の決勝へ入る）
+    const targets = next.slice(ri + 1).flatMap((r) => r.matches).filter((target) =>
+      (target.seats ?? []).some((s) => isTicketSeat(s) && s.fromMatchId === match.matchId));
+    // 勝者を申告する種目は確定まで points が空なので、申告（claims）が1件でもあれば「結果が入っている」とみなす。
+    // 全員欠席で自動確定した卓も points が空なので、確定済みなら「結果が入っている」とみなす
+    if (targets.some((target) => target.status === "completed" || target.players.some((p) => p.points != null)
+      || Object.keys(target.claims ?? {}).length > 0)) {
+      throw new Error("DOWNSTREAM_REPORTED");
+    }
+    for (const target of targets) {
+      for (const s of target.seats ?? []) {
+        if (!isTicketSeat(s) || s.fromMatchId !== match.matchId) continue;
+        s.lineUserId = ranked[s.place - 1]?.lineUserId;
+      }
+    }
+    for (const target of targets) {
+      const seats = target.seats ?? [];
+      target.players = seats.flatMap((s) => {
+        if (!(isPlayerSeat(s) || isTicketSeat(s)) || typeof s.lineUserId !== "string") return [];
+        const player = toPlayer(s.lineUserId, byId);
+        // 欠席のまま勝ち上がった人は次の卓でも欠席。players は毎回作り直すので、札の出どころの卓から引き直す
+        const source = isTicketSeat(s)
+          ? findMatch(next, s.fromMatchId)?.match.players.find((p) => p.lineUserId === s.lineUserId) : undefined;
+        return [source?.absent ? { ...player, absent: true, absentBy: "carried" } : player];
+      });
+      if (target.players.length > 0 && target.players.length === seats.length && target.players.every((p) => p.absent)) {
+        target.players = target.players.map((p, i) => ({ ...p, rank: i + 1 }));
+        target.status = "completed";
+        queue.push(target.matchId);
+      }
     }
   }
-  for (const target of targets) {
-    target.players = (target.seats ?? []).flatMap((s) =>
-      (isPlayerSeat(s) || isTicketSeat(s)) && typeof s.lineUserId === "string"
-        ? [toPlayer(s.lineUserId, byId)] : []);
-  }
-  return { rounds: next, finished: false };
+
+  // 終了は「決勝が確定」かつ「3位決定戦（あれば）が確定」。優勝は確定した卓ではなく決勝の1位から出す
+  // （3位決定戦が最後に確定しても、その勝者を優勝にしない）。欠席者は優勝にしない。
+  const final = next[next.length - 1].matches[0];
+  const finished = final?.status === "completed"
+    && next.every((r) => r.type !== "third" || r.matches.every((m) => m.status === "completed"));
+  const champ = final?.players.find((p) => p.rank === 1 && !p.absent);
+  return { rounds: next, finished, ...(finished && champ ? { championId: champ.lineUserId } : {}) };
 }
 
 export function afterMatchCompleted(

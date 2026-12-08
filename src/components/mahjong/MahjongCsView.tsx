@@ -21,6 +21,8 @@ interface PubCsPlayer {
   isMe: boolean;
   /** 勝者を申告する種目（ビリヤード）だけ: 申告済みか */
   claimed?: boolean;
+  /** 欠席（同卓の人が押した・欠席のまま勝ち上がった）。その卓で最下位になる */
+  absent?: boolean;
 }
 interface PubCsMatch {
   advanceCount?: number;
@@ -113,7 +115,9 @@ function defaultRoundIndex(rounds: PubCsRound[]) {
   return open >= 0 ? open : rounds.length - 1;
 }
 
-type ReportBody = { points?: number; rank?: number; tieRank?: number; winner?: "me" | "opponent"; auto?: boolean; expectedStatus?: PubCsMatch["status"]; tiebreakRound?: number };
+type ReportBody = { points?: number; rank?: number; tieRank?: number; winner?: "me" | "opponent"; auto?: boolean; expectedStatus?: PubCsMatch["status"]; tiebreakRound?: number;
+  /** 欠席: 同卓の人を卓の中の並び位置で指す（画面は相手の ID を持たない） */
+  action?: "absent"; targetIndex?: number; absent?: boolean };
 
 /** 参加受付と公開トーナメントを表示する。game の既定は麻雀（呼び出し元を変えなくてよいように）。 */
 export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
@@ -324,6 +328,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
                 rules={rules}
                 running={event.status === "running"}
                 onInput={() => openInput(myMatch.m)}
+                onAbsent={(targetIndex, absent) => reportMatch(event.csEventId, myMatch.m.matchId,
+                  { action: "absent", targetIndex, absent, expectedStatus: myMatch.m.status })}
               />
             </section>
           )}
@@ -519,7 +525,8 @@ function CsEntryPanel({
 
 /** podium（ポーカー）があればその金銀銅を1〜3位の選手として並べ、点数は決勝卓から着順で引く（決勝の1〜3位は必ず別順位）。無ければ決勝卓の着順のまま。 */
 function podiumPlayers(podium: PubCsEvent["podium"], finalPlayers: PubCsPlayer[]): PubCsPlayer[] {
-  if (!podium) return byRank(finalPlayers);
+  // 欠席者は表彰しない（欠席者は必ず出席者の後ろの順位なので、除いても順位は詰まらない）
+  if (!podium) return byRank(finalPlayers.filter((p) => !p.absent));
   return [podium.gold, podium.silver, podium.bronze].flatMap((p, i) => {
     if (!p) return [];
     const onTable = finalPlayers.find((x) => x.rank === i + 1);
@@ -572,6 +579,7 @@ function MatchCard({
   rules,
   running,
   onInput,
+  onAbsent,
 }: {
   match: PubCsMatch;
   round: PubCsRound;
@@ -583,16 +591,24 @@ function MatchCard({
   rules: GameCsRules;
   running: boolean;
   onInput: () => void;
+  /** 「あなたの卓」だけ: 同卓の人を欠席にする／取り消す */
+  onAbsent?: (targetIndex: number, absent: boolean) => void;
 }) {
+  const [absentAsk, setAbsentAsk] = useState<number | null>(null);
   const done = isDone(match);
   const pendingSeats = manual ? match.pendingSeats ?? [] : [];
   // 席が埋まった卓だけ申告できる（麻雀は4人固定、ポーカーは minSeats 以上）。旧形式は麻雀だけ申告できる。
   const canReport = manual
     ? running && match.players.length >= rules.minSeats && pendingSeats.length === 0
     : rules.game === "mahjong";
-  const iAmIn = match.players.some((p) => p.isMe);
+  const me = match.players.find((p) => p.isMe);
+  const iAmIn = me != null;
   const tiebreak = match.status === "tiebreak";
   const winner = rules.report === "winner";
+  const reported = (p: PubCsPlayer) => (winner ? p.claimed === true : p.points != null);
+  // 欠席の操作は、申告できる自分の卓だけ。欠席にできるのは未申告の人で、点数の種目は自分が申告済みのとき（サーバーも同じ条件で確かめる）
+  const canAbsent = onAbsent != null && !done && iAmIn && canReport && running;
+  const canMark = canAbsent && !me.absent && (winner || reported(me));
   // 麻雀の tiebreak は「同点の人が着順を選ぶ」（追加の勝負はしない）
   const pickRank = rules.game === "mahjong";
   const disputed = match.status === "disputed";
@@ -622,8 +638,12 @@ function MatchCard({
       </div>
       <div className="flex flex-col gap-1">
         {players.map((p, i) => (
-          <PlayerRow key={i} p={p} done={done} advanced={done && p.rank != null && p.rank <= passCount} final={final} winner={winner} third={third}
-            toThird={done && match.loserAdvances === true && p.rank === 2} />
+          <PlayerRow key={i} p={p} done={done} advanced={done && !p.absent && p.rank != null && p.rank <= passCount} final={final} winner={winner} third={third}
+            toThird={done && match.loserAdvances === true && p.rank === 2}
+            action={!canAbsent || p.isMe ? undefined
+              : p.absent ? { label: "取り消す", ariaLabel: `${p.displayName}の欠席を取り消す`, onClick: () => onAbsent(i, false) }
+              : canMark && !reported(p) ? { label: "欠席にする", ariaLabel: `${p.displayName}を欠席にする`, onClick: () => setAbsentAsk(i) }
+              : undefined} />
         ))}
         {pendingSeats.map((label, i) => (
           <div key={i} className="flex h-10 items-center rounded-xl border border-dashed border-[color:var(--eb-line)] px-3 text-[13px] text-[color:var(--eb-ink-muted)]">
@@ -631,6 +651,20 @@ function MatchCard({
           </div>
         ))}
       </div>
+      {canAbsent && me.absent && (
+        <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">
+          {tiebreak ? "あなたは欠席になっています。同卓の人に取り消してもらってください" : "あなたは欠席になっています。結果を申告すると欠席が外れます"}
+        </p>
+      )}
+      {absentAsk != null && players[absentAsk] && (
+        <BottomSheet open title="欠席にする" onClose={() => setAbsentAsk(null)}>
+          <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">{players[absentAsk].displayName}さんを欠席にします。欠席の人はこの卓で最下位になります</p>
+          <div className="mt-6 flex gap-2">
+            <Button variant="secondary" onClick={() => setAbsentAsk(null)}>戻る</Button>
+            <Button variant="danger" onClick={() => { onAbsent?.(absentAsk, true); setAbsentAsk(null); }}>欠席にする</Button>
+          </div>
+        </BottomSheet>
+      )}
       {/* 麻雀（新方式）: 確定を止めている理由は、対象でない人にも見せる */}
       {!done && match.totalMismatch != null && (
         <p role="alert" className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">{mahjongTotalMessage(match.totalMismatch)}</p>
@@ -682,12 +716,14 @@ function MatchCard({
 }
 
 /** 選手の行: [着順] [アバター] [名前＋補足] [点数]。確定した卓だけ着順と点数を出す。 */
-function PlayerRow({ p, done, advanced, final, winner = false, third = false, toThird = false }: {
+function PlayerRow({ p, done, advanced, final, winner = false, third = false, toThird = false, action }: {
   p: PubCsPlayer; done: boolean; advanced: boolean; final: boolean; winner?: boolean; third?: boolean; toThird?: boolean;
+  /** 欠席にする／取り消す（同卓の人だけに出す） */
+  action?: { label: string; ariaLabel: string; onClick: () => void };
 }) {
   // 勝者を申告する種目は確定まで points が空なので、申告済みかは claimed で見る
   const reported = winner ? p.claimed === true : p.points != null;
-  const sub = done
+  const sub = p.absent ? "欠席" : done
     ? advanced ? (third ? "3位" : final && p.rank === 1 ? "優勝" : "次のラウンドへ進出") : toThird ? "3位決定戦へ" : null
     : reported ? "申告済み" : "まだ申告していません";
   return (
@@ -716,6 +752,12 @@ function PlayerRow({ p, done, advanced, final, winner = false, third = false, to
           <div className={`text-[12px] ${!done && reported ? "text-[color:var(--eb-green-text)]" : "text-[color:var(--eb-ink-muted)]"}`}>{sub}</div>
         )}
       </div>
+      {action && (
+        <button type="button" aria-label={action.ariaLabel} onClick={action.onClick}
+          className="h-11 shrink-0 rounded-xl px-2 text-[14px] font-bold text-[color:var(--eb-ink-muted)] underline">
+          {action.label}
+        </button>
+      )}
       {done && (
         <span className="shrink-0 text-[15px] font-bold tabular-nums text-[color:var(--eb-ink)]">
           {winner ? (p.rank == null ? "—" : p.rank === 1 ? "勝" : "敗") : p.points != null ? fmtPoints(p.points) : "—"}
@@ -1033,16 +1075,18 @@ function WinnerInputSheet({ match, rules, busy, error, onClose, onReport }: {
       ) : (
         <>
           <p className="text-[14px] text-[color:var(--eb-ink-muted)] mb-3">
-            対戦した2人がそれぞれ申告します。2人の申告が一致すると確定します。
+            {opponent?.absent ? "相手は欠席です。自分の勝ちを申告すると確定します。" : "対戦した2人がそれぞれ申告します。2人の申告が一致すると確定します。"}
           </p>
           <div className="block text-[14px] font-bold text-[color:var(--eb-ink)] mb-2">{rules.reportLabel}</div>
           <div className="flex flex-col gap-2">
             <Button variant="secondary" aria-label="自分（あなた）" onClick={() => setPicked("me")} disabled={busy}>
               {me?.displayName ?? "自分"}（あなた）
             </Button>
-            <Button variant="secondary" aria-label="相手" onClick={() => setPicked("opponent")} disabled={busy}>
-              {opponent?.displayName ?? "相手"}
-            </Button>
+            {!opponent?.absent && (
+              <Button variant="secondary" aria-label="相手" onClick={() => setPicked("opponent")} disabled={busy}>
+                {opponent?.displayName ?? "相手"}
+              </Button>
+            )}
           </div>
           {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
           <div className="mt-6 flex gap-2">

@@ -9,7 +9,7 @@ import { checkAdminAuth } from "@/lib/adminAuth";
 import { validateCsMatch, isRoundComplete, advanceCsRound } from "@/lib/mahjongCs";
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import { isManualCs } from "@/lib/mahjongCsEntry";
-import { cutsFor, evaluateScoreMatch, podiumOf } from "@/lib/gameCsMatch";
+import { cutsFor, evaluateScoreMatch, podiumOf, present } from "@/lib/gameCsMatch";
 import { settleWinner, winnerPodium } from "@/lib/gameCsWinnerMatch";
 import { writeAuditLog } from "@/lib/auditLog";
 import type { GameCsRules } from "@/lib/gameCsRules";
@@ -112,14 +112,15 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
             if (!match.players.some((p) => p.lineUserId === winnerId)) {
               return { status: 400 as const, error: "勝った人は同じ卓の2人から選んでください" };
             }
-            match.players = settleWinner(match.players, winnerId as string);
+            // 管理者が結果を入れた卓は欠席の印を外す（管理者の入力を正とする）
+            match.players = settleWinner(match.players.map(present), winnerId as string);
             // 管理者の確定を正とし、食い違っていた申告は残さない
             delete match.claims;
           } else {
             if (match.players.some((p) => !byId.has(p.lineUserId))) return { status: 400 as const, error: "同卓者全員分の結果を入力してください" };
             const ev = evaluateScoreMatch(
               // 管理者の入力を正とし、省略した tiebreakPoints は前回の申告を残さず消す
-              match.players.map((p) => ({ ...p, points: byId.get(p.lineUserId)!.points, tiebreakPoints: byId.get(p.lineUserId)!.tiebreakPoints })),
+              match.players.map((p) => ({ ...present(p), points: byId.get(p.lineUserId)!.points, tiebreakPoints: byId.get(p.lineUserId)!.tiebreakPoints })),
               cutsFor(ri === rounds.length - 1, match.advanceCount ?? round.advanceCount));
             if (ev.status !== "completed") {
               return { status: 400 as const, error: `通過の境目が同点です。${rules.tiebreakLabel}の結果も入力してください` };
@@ -142,7 +143,9 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
             rounds: completed.rounds, status: completed.status,
             // 勝者申告の表彰は確定した卓ではなく rounds 全体から（3位決定戦を最後に直すことがある）
             ...(finished ? { championId: completed.championId ?? null,
-              podium: winner ? winnerPodium(completed.rounds) : podiumOf(match.players) } : {}),
+              podium: winner ? winnerPodium(completed.rounds)
+                // 決勝卓から出す（手前の卓を直した結果、欠席の連鎖で大会が終わることがある）
+                : podiumOf(completed.rounds[completed.rounds.length - 1].matches[0].players) } : {}),
             updatedAt: now,
           });
           return { status: 200 as const, championId: completed.championId ?? null };
@@ -192,7 +195,7 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
         }
         match.players = match.players.map((p) => {
           const r = byId.get(p.lineUserId)!;
-          return { ...p, points: r.points, rank: r.rank };
+          return { ...present(p), points: r.points, rank: r.rank };
         });
         const v = validateCsMatch(match.players);
         if (!v.ok) return { status: 400 as const, error: v.error };

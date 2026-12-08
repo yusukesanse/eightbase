@@ -352,6 +352,8 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                       {p.displayName}
                                     </span>
                                     <span className="text-xs text-[#231714]/85">
+                                      {/* 当日、同卓の人が欠席にした（または欠席のまま勝ち上がった）人 */}
+                                      {p.absent && "欠席 "}
                                       {byWinner
                                         ? (() => {
                                             // 旧形式は結果が won にある（rank はリーグのシード順位）

@@ -23,9 +23,12 @@ export interface ScoreMatchResult {
 }
 
 /** pickRank＝追加勝負の値が「選んだ着順」の種目（麻雀）。小さいほうが上になる。 */
-export function evaluateScoreMatch(players: P[], cuts: number[], pickRank = false): ScoreMatchResult {
+export function evaluateScoreMatch(all: P[], cuts: number[], pickRank = false): ScoreMatchResult {
+  // 欠席者は値が無くても確定を妨げない。順位・同点の追加勝負は出席者だけで決め、欠席者は後ろに席順で並べる
+  const players = all.filter((x) => !x.absent);
+  const away = all.filter((x) => x.absent);
   if (players.some((x) => x.points == null)) {
-    return { status: "reporting", players, tiebreakIds: [], tiebreakLevel: {} };
+    return { status: "reporting", players: all, tiebreakIds: [], tiebreakLevel: {} };
   }
   // 位置 start（1始まり）から size 人の同点の組が、どれかの境目をまたぐか
   const crosses = (start: number, size: number) => cuts.some((k) => start <= k && k <= start + size - 2);
@@ -59,6 +62,7 @@ export function evaluateScoreMatch(players: P[], cuts: number[], pickRank = fals
     }
   };
   settle(players, 1, 0);
+  away.forEach((x, i) => out.push({ ...x, rank: players.length + i + 1 }));
 
   const tiebreakIds = Object.keys(tiebreakLevel);
   return tiebreakIds.length > 0
@@ -72,6 +76,7 @@ export function evaluateScoreMatch(players: P[], cuts: number[], pickRank = fals
  * 同点はどの着順でも、同点の人が着順を選ぶまで確定しない（境目は 1-2・2-3・3-4 のすべて）。
  */
 export function evaluateMahjongMatch(players: P[]): ScoreMatchResult & { total?: number } {
+  // 欠席者がいる卓は合計を確かめない（欠席者は持ち点なしの最下位。points が空なのでここを通らない）
   if (players.length === 4 && players.every((x) => x.points != null)) {
     const total = players.reduce((s, x) => s + (x.points as number), 0);
     if (total !== MAHJONG_TABLE_TOTAL) return { status: "reporting", players, tiebreakIds: [], tiebreakLevel: {}, total };
@@ -107,13 +112,56 @@ export function withTiebreak(players: P[], lineUserId: string, level: number, va
   });
 }
 
+/** 決勝卓の着順から金銀銅を出す。欠席者は表彰しない（その順位は null）。 */
 export function podiumOf(players: P[]): { gold: string | null; silver: string | null; bronze: string | null } {
   const sorted = [...players].sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
-  return {
-    gold: sorted[0]?.lineUserId ?? null,
-    silver: sorted[1]?.lineUserId ?? null,
-    bronze: sorted.length >= 3 ? sorted[2].lineUserId : null,
-  };
+  const at = (i: number) => (sorted[i] && !sorted[i].absent ? sorted[i].lineUserId : null);
+  return { gold: at(0), silver: at(1), bronze: at(2) };
+}
+
+// ─── 欠席（4種目共通） ───
+
+/** 欠席の印を外した選手（本人が申告した・取り消した・管理者が結果を入れた）。 */
+export function present(p: P): P {
+  const { absent: _absent, absentBy: _absentBy, ...rest } = p;
+  return rest;
+}
+
+/**
+ * 欠席にする相手。画面は他人の lineUserId を持たない（公開DTOが落としている）ので、卓の中の並び位置（targetIndex）でも指せる。
+ * 並びが変わるのは卓の状態が変わったときだけで、それは申告と同じ expectedStatus の照合で弾く。
+ */
+export function absentTargetId(players: P[], body: { targetUserId?: unknown; targetIndex?: unknown } | null): string | undefined {
+  if (typeof body?.targetUserId === "string") return body.targetUserId;
+  return typeof body?.targetIndex === "number" ? players[body.targetIndex]?.lineUserId : undefined;
+}
+
+export type AbsentResult = { ok: true; players: P[] } | { ok: false; status: 400 | 403 | 409; error: string };
+
+/**
+ * 同卓の人が targetId を欠席にする／欠席を取り消す。卓が未確定・席がそろっていることは呼ぶ側で確かめる。
+ * - 欠席にする: 押す人は卓にいて欠席でない。mustReport の種目は押す人が自分の結果を申告済み。対象は同じ卓の別人で、まだ申告していない人。
+ * - 取り消す: 同卓の誰でも。
+ * reported は「その人が自分の結果を申告済みか」（点数の種目は points、勝者を申告する種目は claims）。
+ */
+export function markAbsent(
+  players: P[], actorId: string, targetId: string | undefined, absent: boolean,
+  reported: (p: P) => boolean, mustReport: boolean,
+): AbsentResult {
+  const actor = players.find((x) => x.lineUserId === actorId);
+  const target = players.find((x) => x.lineUserId === targetId);
+  if (!actor) return { ok: false, status: 403, error: "自分が参加していない卓は操作できません" };
+  if (!target) return { ok: false, status: 400, error: "欠席にする人が同じ卓にいません" };
+  if (!absent) {
+    if (!target.absent) return { ok: false, status: 409, error: "この人は欠席になっていません" };
+    return { ok: true, players: players.map((x) => (x === target ? present(x) : x)) };
+  }
+  if (target === actor) return { ok: false, status: 400, error: "自分を欠席にはできません" };
+  if (actor.absent) return { ok: false, status: 409, error: "欠席の人は操作できません。先に自分の結果を申告してください" };
+  if (mustReport && !reported(actor)) return { ok: false, status: 409, error: "自分の結果を申告してから操作してください" };
+  if (reported(target)) return { ok: false, status: 409, error: "申告済みの人は欠席にできません" };
+  if (target.absent) return { ok: false, status: 409, error: "この人はすでに欠席になっています" };
+  return { ok: true, players: players.map((x) => (x === target ? { ...x, absent: true, absentBy: actorId } : x)) };
 }
 
 /** 旧形式（capacity なし）の選手の値。ポーカーは chips、ダーツは score に入っている。表示だけに使う。 */
