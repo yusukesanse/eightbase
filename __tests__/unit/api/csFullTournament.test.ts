@@ -217,6 +217,30 @@ describe("A. 通し: 参加者の申告だけで優勝者確定まで進む", ()
   });
 });
 
+describe("A2. ポーカーの8人卓・7人卓（1卓2〜8人）", () => {
+  const big: Kit = {
+    name: "ポーカー（8人卓）", rules: POKER_CS_RULES, patch: POKER, seeds: ["s1", "s2", "s3", "s4"],
+    ids: ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "s1", "s2", "s3", "s4"],
+    tables: [tb("P", ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"], "F", 3, 0), tb("F", ["s1", "s2", "s3", "s4"], null, 3, 0)],
+    first: { matchId: "P", players: [], next: "F", nextBefore: [], advance: 3, body: () => ({}) },
+  };
+  test("8人卓は8人目の申告で確定し、上位3名が7人の決勝へ。決勝は7人の申告で終わる", async () => {
+    const db = await start(big);
+    const p = big.ids.slice(0, 8);
+    await reportAll(big, "P", p.slice(0, 7), (i) => ({ points: (i + 1) * 100 }));
+    expect(match(db, big, "P").status).toBe("reporting");
+    expect((await ok(big, "p8", "P", { points: 800 })).status).toBe("completed");
+    expect(match(db, big, "P").players.map((x) => x.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(playerIds(db, big, "F").sort()).toEqual(["p6", "p7", "p8", "s1", "s2", "s3", "s4"]);
+
+    const f = playerIds(db, big, "F");
+    await reportAll(big, "F", f.slice(0, 6), (i) => ({ points: (i + 1) * 10 }));
+    expect(ev(db, big).status).toBe("running");
+    expect(await ok(big, f[6], "F", { points: 70 })).toEqual({ success: true, status: "completed", eventStatus: "finished" });
+    expect(ev(db, big)).toMatchObject({ status: "finished", championId: f[6], podium: { gold: f[6], silver: f[5], bronze: f[4] } });
+  });
+});
+
 describe("B1. 追加勝負が2回目に進んだあと、古い画面（1回目）からの送信は 409 で、値も変わらない", () => {
   test.each([poker, darts])("$name", async (kit) => {
     const db = await start(kit);

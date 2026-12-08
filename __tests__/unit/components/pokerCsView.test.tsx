@@ -190,3 +190,14 @@ test("409 のあとに出たエラー文は、次の取り直しが成功した�
   fireEvent.focus(window);
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
+
+test("8人卓でも全員の行が出て、申告ボタンが出る", async () => {
+  const ev = event();
+  firstMatch(ev).players = [player("自分", true), ...Array.from({ length: 7 }, (_, i) => player(`相手${i + 1}`))];
+  mockGet(ev);
+  render(<MahjongCsView game="poker" />);
+  const mine = await screen.findByRole("region", { name: "あなたの卓" });
+  expect(mine.querySelectorAll("[data-cs-row]")).toHaveLength(8);
+  expect(within(mine).getByText("相手7")).toBeInTheDocument();
+  expect(within(mine).getByRole("button", { name: "結果を申告" })).toBeInTheDocument();
+});

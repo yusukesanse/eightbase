@@ -5,8 +5,8 @@ test("麻雀は4人卓・段は M1〜M3・表彰を書かない", () => {
     maxAdvance: 3, tierLabels: ["M1", "M2", "M3"], writesPodium: false });
 });
 
-test("ポーカーは2〜6人卓・段は P1〜P3・表彰を書く", () => {
-  expect(POKER_CS_RULES).toMatchObject({ game: "poker", collection: "pokerCsEvents", minSeats: 2, maxSeats: 6,
+test("ポーカーは2〜8人卓・段は P1〜P3・表彰を書く", () => {
+  expect(POKER_CS_RULES).toMatchObject({ game: "poker", collection: "pokerCsEvents", minSeats: 2, maxSeats: 8,
     maxAdvance: 3, tierLabels: ["P1", "P2", "P3"], writesPodium: true });
   expect(CS_RULES.poker).toBe(POKER_CS_RULES);
   expect(CS_RULES.mahjong).toBe(MAHJONG_CS_RULES);

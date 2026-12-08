@@ -32,6 +32,11 @@ type Gesture = {
 };
 const CARD_W = 200;
 const CARD_H = 420;
+const SEAT_LIST_H = 208;
+/** 席の一覧の高さ（これを超えると卓の中でスクロール）。6席までは今までどおり、7席以上の種目（ポーカーの8席）は全席が収まる高さ（行 44px ＋ 間 4px）。 */
+const seatListHeight = (maxSeats: number) => (maxSeats > 6 ? maxSeats * 48 - 4 : SEAT_LIST_H);
+/** 卓カードの高さ。席の一覧を伸ばしたぶんだけ伸ばす（6席までは 420px のまま）。 */
+export const cardHeight = (maxSeats: number) => CARD_H + seatListHeight(maxSeats) - SEAT_LIST_H;
 const clampZoom = (z: number) => Math.min(1.6, Math.max(0.2, z));
 const translate = (p: Point) => `translate(${p.x}px, ${p.y}px)`;
 function curve(from: Point, to: Point): string {
@@ -41,12 +46,13 @@ function curve(from: Point, to: Point): string {
 // 敗者の矢印（ビリヤードの3位決定戦用）は、勝者の矢印と重ならないよう卓の右寄りから出す。選択のキーは "loser:卓id"。
 const LOSER_X = CARD_W * 0.75;
 const loserKey = (id: string) => `loser:${id}`;
-export function arrowPath(from: Point, to: Point, startX = CARD_W / 2): string {
-  return curve({ x: from.x + startX, y: from.y }, { x: to.x + CARD_W / 2, y: to.y + CARD_H });
+export function arrowPath(from: Point, to: Point, startX = CARD_W / 2, cardH = CARD_H): string {
+  return curve({ x: from.x + startX, y: from.y }, { x: to.x + CARD_W / 2, y: to.y + cardH });
 }
 
 export default function CsBracketCanvas({ draft, entrantsById, editable, onChange, renderPlayer, onZoneClick, rules }: Props) {
   const r = rules ?? MAHJONG_CS_RULES;
+  const cardH = cardHeight(r.maxSeats);
   const frame = useRef<HTMLDivElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLDivElement>());
@@ -63,8 +69,8 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
   const [editing, setEditing] = useState<string | null>(null);
   const editingId = useRef<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const latest = useRef({ draft, editable, onChange });
-  latest.current = { draft, editable, onChange };
+  const latest = useRef({ draft, editable, onChange, cardH });
+  latest.current = { draft, editable, onChange, cardH };
   const markerId = `cs-arrow-${useId().replace(/:/g, "")}`;
   const names = useMemo(() => tableLabels(draft.tables, r), [draft.tables, r]);
   const automaticNames = useMemo(() => tableLabels(draft.tables.map(table => ({ ...table, name: undefined })), r), [draft.tables, r]);
@@ -115,12 +121,12 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
         const card = cards.current.get(table.id);
         if (card) card.style.transform = translate(position(table.id, active));
         if (table.to && tables.some((t) => t.id === table.to)) {
-          const d = arrowPath(position(table.id, active), position(table.to, active));
+          const d = arrowPath(position(table.id, active), position(table.to, active), undefined, latest.current.cardH);
           arrows.current.get(table.id)?.setAttribute("d", d);
           arrowHits.current.get(table.id)?.setAttribute("d", d);
         }
         if (table.loserTo && tables.some((t) => t.id === table.loserTo)) {
-          const d = arrowPath(position(table.id, active), position(table.loserTo, active), LOSER_X);
+          const d = arrowPath(position(table.id, active), position(table.loserTo, active), LOSER_X, latest.current.cardH);
           arrows.current.get(loserKey(table.id))?.setAttribute("d", d);
           arrowHits.current.get(loserKey(table.id))?.setAttribute("d", d);
         }
@@ -290,7 +296,7 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
     const left = Math.min(...draft.tables.map((t) => t.x));
     const top = Math.min(...draft.tables.map((t) => t.y));
     const right = Math.max(...draft.tables.map((t) => t.x + CARD_W));
-    const bottom = Math.max(...draft.tables.map((t) => t.y + CARD_H));
+    const bottom = Math.max(...draft.tables.map((t) => t.y + cardH));
     const z = Math.min(1, clampZoom(Math.min((rect.width - 64) / (right - left), (rect.height - 64) / (bottom - top))));
     paintView({ z, x: rect.width / 2 - (left + right) * z / 2, y: rect.height / 2 - (top + bottom) * z / 2 });
   }
@@ -307,7 +313,7 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
     const { x, y, z } = view.current;
     const suffix = globalThis.crypto?.randomUUID?.().slice(0, 8) ?? Math.random().toString(36).slice(2, 10).padEnd(8, "0");
     let tableX = (rect.width / 2 - x) / z - CARD_W / 2;
-    let tableY = (rect.height / 2 - y) / z - CARD_H / 2;
+    let tableY = (rect.height / 2 - y) / z - cardH / 2;
     while (draft.tables.some((table) => Math.abs(table.x - tableX) < 0.01 && Math.abs(table.y - tableY) < 0.01)) {
       tableX += 24;
       tableY += 24;
@@ -349,11 +355,11 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
             {draft.tables.map((table) => {
               const target = draft.tables.find((t) => t.id === table.to);
               return target && <g key={table.id}><path ref={(node) => { if (node) arrows.current.set(table.id, node); else arrows.current.delete(table.id); }}
-                d={arrowPath(table, target)} fill="none" stroke="var(--eb-green, #059669)"
+                d={arrowPath(table, target, undefined, cardH)} fill="none" stroke="var(--eb-green, #059669)"
                 strokeWidth={editable && selected === table.id ? 5 : 3} markerEnd={`url(#${markerId})`}
                 style={{ pointerEvents: "none" }} />
                 <path ref={(node) => { if (node) arrowHits.current.set(table.id, node); else arrowHits.current.delete(table.id); }}
-                d={arrowPath(table, target)} fill="none" stroke="transparent" strokeWidth={16} vectorEffect="non-scaling-stroke"
+                d={arrowPath(table, target, undefined, cardH)} fill="none" stroke="transparent" strokeWidth={16} vectorEffect="non-scaling-stroke"
                 style={{ pointerEvents: editable ? "stroke" : "none", cursor: editable ? "pointer" : undefined }}
                 role={editable ? "button" : undefined} tabIndex={editable ? 0 : undefined}
                 aria-label={`${name(table.id)}→${name(target.id)}の矢印`}
@@ -371,11 +377,11 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
               const target = draft.tables.find((t) => t.id === table.loserTo);
               const key = loserKey(table.id);
               return target && <g key={key}><path ref={(node) => { if (node) arrows.current.set(key, node); else arrows.current.delete(key); }}
-                d={arrowPath(table, target, LOSER_X)} fill="none" stroke="#64748b" strokeDasharray="8 6"
+                d={arrowPath(table, target, LOSER_X, cardH)} fill="none" stroke="#64748b" strokeDasharray="8 6"
                 strokeWidth={editable && selected === key ? 5 : 3} markerEnd={`url(#${markerId}-loser)`}
                 style={{ pointerEvents: "none" }} />
                 <path ref={(node) => { if (node) arrowHits.current.set(key, node); else arrowHits.current.delete(key); }}
-                d={arrowPath(table, target, LOSER_X)} fill="none" stroke="transparent" strokeWidth={16} vectorEffect="non-scaling-stroke"
+                d={arrowPath(table, target, LOSER_X, cardH)} fill="none" stroke="transparent" strokeWidth={16} vectorEffect="non-scaling-stroke"
                 style={{ pointerEvents: editable ? "stroke" : "none", cursor: editable ? "pointer" : undefined }}
                 role={editable ? "button" : undefined} tabIndex={editable ? 0 : undefined}
                 aria-label={`${name(table.id)}→${name(target.id)}の敗者の矢印`}
@@ -391,7 +397,7 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
           {draft.tables.map((table) => <div key={table.id} data-table={table.id}
             ref={(node) => { if (node) cards.current.set(table.id, node); else cards.current.delete(table.id); }}
             className="absolute left-0 top-0 rounded-xl border border-[color:var(--eb-line)] bg-white shadow-sm"
-            style={{ width: CARD_W, height: CARD_H, overflow: "hidden", transform: translate(table), borderColor: openSeats(draft.tables, table.id, r.maxSeats) < 0 ? "#dc2626" : undefined }}
+            style={{ width: CARD_W, height: cardH, overflow: "hidden", transform: translate(table), borderColor: openSeats(draft.tables, table.id, r.maxSeats) < 0 ? "#dc2626" : undefined }}
             onClick={(event) => {
               if (editable && Date.now() >= suppressClickUntil.current
                 && !(event.target as Element).closest("h3, button")) onZoneClick?.(`seat:${table.id}`);
@@ -443,7 +449,7 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
                 {[["入ってくる人数", incomingCount(draft.tables, table.id)], ["直接", table.playerIds.length], ["空席", openSeats(draft.tables, table.id, r.maxSeats)]].map(([label, count]) =>
                   <div key={label}><dt className="text-[10px] text-slate-500">{label}</dt><dd aria-label={String(label)} className="mt-1 font-bold">{count}</dd></div>)}
               </dl>
-              <div className="max-h-52 space-y-1 overflow-y-auto">
+              <div data-seat-list className="space-y-1 overflow-y-auto" style={{ maxHeight: seatListHeight(r.maxSeats) }}>
                 {draft.tables.filter(source => source.to === table.id)
                   .sort((a, b) => a.x - b.x || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
                   .flatMap(source => Array.from({ length: source.advanceCount }, (_, index) =>

@@ -1,8 +1,8 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import CsBracketCanvas from "@/components/admin/mahjongCs/CsBracketCanvas";
-import { POKER_CS_RULES } from "@/lib/gameCsRules";
+import CsBracketCanvas, { arrowPath, cardHeight } from "@/components/admin/mahjongCs/CsBracketCanvas";
+import { DARTS_CS_RULES, MAHJONG_CS_RULES, POKER_CS_RULES } from "@/lib/gameCsRules";
 import type { CanvasDraft } from "@/lib/mahjongCsCanvas";
 
 // 麻雀の mahjongCsBracketCanvas.test.tsx と同じ組み方で、ルール表だけポーカーを渡す。
@@ -44,4 +44,24 @@ test("ポーカーの3人卓（決勝以外）は勝ち抜け2名で止まる", 
   ] });
   expect(within(table(container, "p")).getByRole("button", { name: "勝ち抜けを増やす" })).toBeDisabled();
   expect(screen.getByText("勝ち抜け 2名")).toBeTruthy();
+});
+
+test("ポーカーの卓カードは8席ぶんの高さがあり、空席8つがスクロールなしで並ぶ", () => {
+  const { container } = setup({ seedUserIds: [], tables: [{ id: "f", x: 20, y: 20, advanceCount: 1, to: null, playerIds: [] }] });
+  const card = table(container, "f");
+  expect(card.querySelectorAll("[data-seat-row]")).toHaveLength(8);
+  expect(card.style.height).toBe(`${cardHeight(POKER_CS_RULES.maxSeats)}px`);
+  // 席の行（44px＋間4px）8つぶんが、席の一覧の高さに収まる
+  const list = card.querySelector("[data-seat-list]") as HTMLElement;
+  expect(parseInt(list.style.maxHeight, 10)).toBeGreaterThanOrEqual(8 * 44 + 7 * 4);
+  expect(cardHeight(8) - parseInt(list.style.maxHeight, 10)).toBe(cardHeight(4) - 208);
+});
+
+test("6席以下の種目の卓カードは今までどおり 420px。矢印の終点は卓カードの下端", () => {
+  expect(cardHeight(MAHJONG_CS_RULES.maxSeats)).toBe(420);
+  expect(cardHeight(DARTS_CS_RULES.maxSeats)).toBe(420);
+  expect(cardHeight(6)).toBe(420);
+  const end = (d: string) => Number(d.match(/-?\d+(?:\.\d+)?/g)!.at(-1));
+  expect(end(arrowPath({ x: 0, y: 900 }, { x: 0, y: 0 }))).toBe(420);
+  expect(end(arrowPath({ x: 0, y: 900 }, { x: 0, y: 0 }, undefined, cardHeight(8)))).toBe(cardHeight(8));
 });
