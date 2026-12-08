@@ -436,7 +436,7 @@ UI は管理 → シーズン → 日程タブ（`GameScheduleCalendar`）の参
   参加資格・本人の段と順位・優先枠を種目ごとに求めるのは `src/lib/gameCsLeague.ts`（`hasPlayedLeague`/`leagueStanding`/`fetchPriorityUserIds`・サーバー専用）。
 - 純関数 `src/lib/mahjongCs{Entry,Bracket,Canvas}.ts` は種目共通（名前は麻雀のまま。テストが今のパスを読むため）。`Entry` は種目に依存しない。`Bracket`/`Canvas` は `rules` を省略すると麻雀の動き。
 - **ポーカーの固有仕様**:
-  - 1卓 2〜6名。通過上限は `min(3, 卓の人数−1)`（決勝だけ `min(3, 卓の人数)`）。
+  - 1卓 2〜8名（2026-12-08 に 6→8。8人卓は管理画面の卓カードが席数ぶん伸びる＝`cardHeight(maxSeats)`）。通過上限は `min(3, 卓の人数−1)`（決勝だけ `min(3, 卓の人数)`）。
   - 参加資格＝そのシーズンの `scores` が1件以上（`seasonId`＋`lineUserId` の等値2条件。参加表明 POST のときだけ読む。ポーリングの GET では読まない）。
   - 優先枠＝**作成時の通算順位 1〜8 位（P1・P2）を `priorityUserIds` に固定**。通算順位の並べ方（通算チップ→1位回数→参加日数→名前）は `src/lib/seasonRanking.ts` の `rankSeasonScores(docs, game)` の1か所（ポーカー・ダーツの順位表 API と CS で共用。2か所に書かない。`rankPokerSeason` はその別名）。
   - 申告は各自の終了時チップ（`MahjongCsMatchPlayer.points` に入れる・0〜1,000,000 の整数）。全員そろったら確定。送る前に画面内で確認を1回はさむ（`confirm()` は LINE で使わない）。
@@ -446,7 +446,25 @@ UI は管理 → シーズン → 日程タブ（`GameScheduleCalendar`）の参
   - 決勝以外: 上位 n 名通過の卓で **n 位と n+1 位をまたぐ同点だけ**。通過する人どうし・通過しない人どうしの同点は追加勝負しない。
   - 決勝: 1-2・2-3・3-4 位の境目をまたぐ同点すべて（金銀銅を決める）。
   - 追加ハンドの値は `tiebreakPoints[回−1]`。また同点ならその人たちだけ次の回を入れ直す（他の人の値は動かさない）。
-- **麻雀の GET `/api/mahjong/cs` のレスポンスは `podium: null`・卓ごとの `tiebreakMine: false`・`Cache-Control: no-store` を足しただけ**（既存の項目と文言は不変）。URL・Firestore のデータの形・当日の動きは変えていない（`podium`・`tiebreakPoints` を書かない。申告は従来の `/api/mahjong/cs/match`＝持ち点＋着順で、`scoreMatch` は使わない）。
+- **CS当日の進行（2026-12-08・参加者の操作だけで最後まで進める）**
+  - **欠席（4種目共通）**: 申告と同じ PATCH に `{ action: "absent", targetUserId | targetIndex, absent: true|false }`。画面は他人の lineUserId を持たないので**卓の中の並び位置（`targetIndex`）**で送る。
+    判定は `markAbsent`（`src/lib/gameCsMatch.ts`・純関数）。欠席にできるのは**未申告の人だけ**（申告済みは 409）。点数の種目（麻雀・ポーカー・ダーツ）は**押す人が申告済み**であること。ビリヤードは未申告でも押せ、**その時点で押した人の勝ちで確定**する。
+    - 欠席者は `players[].absent`＋`absentBy`（押した人。持ち越しは `"carried"`）。**その卓で最下位**（出席者の後ろに席順）で、値が無くても確定を妨げない。麻雀は欠席者がいる卓の**合計10万点を確かめない**。
+    - 通過人数より出席者が少ないと、欠席者が**欠席のまま次の卓へ進む**（次の卓でも欠席）。席がそろって**全員欠席になった卓は申告なしで確定**し、その先へ続けて流す（`applyCompletedMatch` のキュー。行き先は必ず後ろのラウンドなので終わる）。
+      ⚠️ `applyCompletedMatch` は行き先の `players` を毎回作り直すので、持ち越しの欠席は**札の出どころの卓から引き直している**。ここを消すと、あとから席が埋まったときに欠席が消える。
+    - 欠席にされた本人が申告すれば欠席は外れる（卓が追加勝負中でも本来の値として入る）。同卓の人は「取り消す」で外せる。管理者が `editMatch` で結果を入れた卓も欠席を外す。
+    - **優勝・表彰に欠席者は入れない**（`championId` なし・`podium` の該当は null）。表彰は「いま申告した卓」ではなく**決勝卓から**出す（欠席の連鎖で予選の操作から大会が終わることがある）。
+    - 監査ログ `cs.playerAbsent` / `cs.playerAbsentCleared`（actor＝押した人の lineUserId・`src/lib/gameCs/absent.ts`）。公開DTOは `absent: true` だけ返す（`absentBy` は返さない）。
+    - ⚠️ **未対応**: 申告は済ませたが、追加勝負の値（麻雀は着順選び）を出さずに帰った人は欠席にできず、卓が止まる。管理者の結果修正で確定する。
+  - **麻雀（新方式）の着順は自動**: 申告は持ち点だけ（送られた `rank` は無視）。全員そろったら高い順に着順を付ける（`evaluateMahjongMatch`）。
+    4人全員が申告して合計が100,000点でなければ確定せず、合計を `totalMismatch` で卓の全員に見せる。
+    同点があれば卓は `tiebreak` になり、**同点の人だけが同点の中での着順を選ぶ**（`{ tieRank, tiebreakRound }`。選べる着順は `tieRankOptions`）。
+    選んだ着順が重なったら、その人たちだけ次の回で選び直す（`rankConflict`）。判定はポーカー・ダーツの追加勝負と同じ `evaluateScoreMatch`（`pickRank`＝小さいほうが上）。
+  - **追加勝負の回番号**: 追加ハンド・追加スロー・麻雀の着順選びは `tiebreakRound`（1始まり・必須）を付けて送る。今の回と違えば 409「画面が古くなっています。更新してください」（古い画面の値が次の回に入るのを防ぐ）。
+  - 「申告を修正」は前回の値をシートに入れて開く（追加勝負は今の回の値 `tiebreakValue`）。開催日は「開催日 12月20日（土）」の形で出す。申告は開催日より前でもできる（日付では止めない）。
+  - 回帰テスト: `__tests__/unit/api/{csFullTournament,csMahjongAutoRank}.test.ts`、`__tests__/unit/lib/{csAbsentBracket,gameCsMatch}.test.ts`、`__tests__/unit/components/{csAbsentView,csMahjongReportView}.test.tsx`。
+- **麻雀の GET `/api/mahjong/cs` のレスポンスは `podium: null`・卓ごとの `tiebreakMine: false`・`Cache-Control: no-store` を足しただけ**（既存の項目と文言は不変）。URL・Firestore のデータの形・当日の動きは変えていない（`podium` を書かない。申告は `/api/mahjong/cs/match` で、`scoreMatch` は使わない）。
+  ※ 2026-12-08 から新方式の麻雀は着順を自動で付け、同点の人が選んだ着順を `tiebreakPoints` に持つ（下の「CS当日の進行」）。旧方式（`capacity` なし）は持ち点＋着順のまま。
 - 申告の応答（`scoreMatch`）は `{ success, status, eventStatus }` だけ。**同卓者の lineUserId（`tiebreakIds`・`championId`）を利用者に返さない**（画面は `res.ok` と `status` しか見ない）。
 - 利用者の `DELETE /api/{game}/cs/entry` で旧形式（`capacity` なし）の `entrants` から自分を消せるのは麻雀だけ。ポーカーの旧形式は 409「旧形式のCSは変更できません」。
 - キャンバスの通過人数「＋」の上限は `maxAdvanceFor(rules, その卓に入る人数, 決勝か)`（入る人数＝置いた人数＋矢印で入る人数。確定できる最少人数 `minSeats` を下限にするので、人を置く前でも 0 にならず、麻雀は人数に関係なく 3 のまま）。
@@ -489,7 +507,7 @@ UI は管理 → シーズン → 日程タブ（`GameScheduleCalendar`）の参
   - **管理者の確定**: `/fix` の `editMatch` に `{ matchId, winnerId }`。`disputed`・`reporting` の卓を確定でき、確定済みの入れ替えもできる（食い違っていた `claims` は消す）。
     次の卓に結果が入っていたら 409。⚠️ ビリヤードは確定まで `points` が空なので、**次の卓の `claims` が1件でもあれば「結果が入っている」とみなす**（`applyCompletedMatch`）。
   - 公開DTO: ビリヤードだけ卓に `myClaim`（`me`/`opponent`/null）・`loserAdvances`（敗者が3位決定戦へ進む卓か）、選手に `claimed` を足し、空席の札を「◯◯卓 勝者／敗者」で呼ぶ。**相手が誰を勝者にしたか・lineUserId は返さない。** 他3種目の応答にはキーを足さない。
-  - 画面: 申告は「勝ったのは？」に自分・相手のボタン（確認あり）。相手待ち「申告済み・相手の申告待ち」、食い違い「申告が食い違っています。管理者が確認します」＋「申告を出し直す」。
+  - 画面: 申告は「勝ったのは？」に自分・相手のボタン（確認あり）。相手待ち「申告済み・相手の申告待ち」、食い違い「申告が食い違っています。2人で確かめて、どちらかが出し直してください」＋「申告を出し直す」（自分の申告は「あなたの申告: 自分の勝ち／相手の勝ち」と出す）。
     確定した卓は **勝／敗** で出す（内部の `points` 1・0 を「1点」「決勝 1点」と出さない）。準決勝は「勝者が決勝へ」（`nextRoundOf` が 3位決定戦を飛ばす）、3位決定戦は「勝者が3位」。準決勝の敗者の行は確定後「3位決定戦へ」。
     ⚠️ 表彰台は **決勝と3位決定戦の両方が確定してから**出す（決勝だけ先に確定しても出さない。銅が決まる前に表彰しない。3位決定戦の無い種目は決勝の確定だけ＝今までどおり）。
     管理は食い違いの卓を「確認待ち」（赤）で出し、結果入力は勝者を選ぶ形。キャンバスは卓の右寄りの持ち手から点線の矢印（選択のキーは `loser:卓id`。勝者の矢印とは別に選んで消せる）。
