@@ -40,6 +40,7 @@ test("申告はチップだけを入れ、確認をはさんでから /api/poker
   fireEvent.change(screen.getByLabelText("終了時のチップ"), { target: { value: "12000" } });
   fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
   expect(screen.getByText("12,000チップで申告します。よろしいですか？")).toBeInTheDocument();
+  expect(screen.getByText("卓の全員が入れた時点で確定し、そのあとは直せません。")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/poker/cs/match", expect.objectContaining({
     method: "PATCH", body: JSON.stringify({ csEventId: "cs1", matchId: "F", points: 12000, expectedStatus: "reporting" }),

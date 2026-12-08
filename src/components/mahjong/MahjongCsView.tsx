@@ -8,6 +8,7 @@ import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { PointsSignToggle } from "@/components/mahjong/leagueShared";
 import { Button, GlassCard, StatusPill } from "@/components/ui/eb";
 import { CS_RULES, type CsGame, type GameCsRules } from "@/lib/gameCsRules";
+import { dayOfWeek } from "@/lib/date";
 
 /** 公開DTO（サーバーで lineUserId を除去し isMe/seed を付与）。 */
 interface PubCsPlayer {
@@ -70,6 +71,14 @@ const GREEN_TINT = "rgba(35,147,94,.12)";
 const GOLD_TINT = "rgba(216,165,38,.12)";
 
 const fmtPoints = (n: number) => n.toLocaleString("en-US");
+/** 全員の申告がそろった瞬間に確定することの案内（点数を申告する種目・麻雀の申告シートで共通）。 */
+const FINAL_NOTE = "卓の全員が入れた時点で確定し、そのあとは直せません。";
+/** 開催日（YYYY-MM-DD・JST の暦日）を「12月20日（土）」に。曜日は端末のタイムゾーンに依らない dayOfWeek で出す。 */
+function eventDateLabel(d: string): string {
+  const [, m, day] = d.split("-").map(Number);
+  if (!m || !day) return d;
+  return `${m}月${day}日（${"日月火水木金土"[dayOfWeek(d)]}）`;
+}
 const isDone = (m: PubCsMatch) => m.status === "completed";
 const byRank = (players: PubCsPlayer[]) => [...players].sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
 
@@ -249,7 +258,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
       {/* イベントヘッダー */}
       <GlassCard className="text-center">
         <div className="truncate text-[20px] font-bold text-[color:var(--eb-ink)]">{event.name}</div>
-        <div className="whitespace-nowrap text-[14px] text-[color:var(--eb-ink-muted)] mt-0.5">{event.eventDate}</div>
+        <div className="whitespace-nowrap text-[14px] text-[color:var(--eb-ink-muted)] mt-0.5">開催日 {eventDateLabel(event.eventDate)}</div>
         <p
           className={`${manual ? "text-[15px]" : "text-[14px]"} text-[color:var(--eb-ink-muted)] leading-relaxed mt-3`}
         >
@@ -617,9 +626,12 @@ function MatchCard({
           // 勝者を申告する種目（ビリヤード）: 2人の申告が一致するまで出し直せる
           <>
             {disputed ? (
-              <p role="alert" className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">申告が食い違っています。管理者が確認します</p>
+              <p role="alert" className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">申告が食い違っています。2人で確かめて、どちらかが出し直してください</p>
             ) : match.myClaim != null && (
               <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-green-text)]">申告済み・相手の申告待ち</p>
+            )}
+            {match.myClaim != null && (
+              <p className="mt-1 text-[15px] text-[color:var(--eb-ink)]">あなたの申告: {match.myClaim === "me" ? "自分の勝ち" : "相手の勝ち"}</p>
             )}
             <Button variant={match.myClaim != null ? "secondary" : "primary"} onClick={onInput} className="mt-3">
               {disputed ? "申告を出し直す" : match.myClaim != null ? "申告を修正" : "勝敗を申告"}
@@ -792,6 +804,7 @@ function CsInputSheet({
           <p className="text-[12px] text-[color:var(--eb-ink-muted)] mt-2.5">
             {advancement ?? "1着のみ次のラウンドへ進出します。"}
           </p>
+          <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">{FINAL_NOTE}</p>
 
           {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
 
@@ -863,7 +876,7 @@ function ChipsInputSheet({ match, rules, advancement, busy, error, onClose, onRe
               : `${fmtPoints(value)}${rules.unit}で申告します。よろしいですか？`}
           </p>
           <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">
-            全員の申告がそろうと結果が確定します。次の卓に申告が入ると直せません。
+            {FINAL_NOTE}
           </p>
           {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
           <div className="mt-6 flex gap-2">
