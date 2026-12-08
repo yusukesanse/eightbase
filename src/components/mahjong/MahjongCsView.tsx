@@ -8,6 +8,7 @@ import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { PointsSignToggle } from "@/components/mahjong/leagueShared";
 import { Button, GlassCard, StatusPill } from "@/components/ui/eb";
 import { CS_RULES, type CsGame, type GameCsRules } from "@/lib/gameCsRules";
+import { mahjongTotalMessage } from "@/lib/gameCsMatch";
 import { dayOfWeek } from "@/lib/date";
 
 /** 公開DTO（サーバーで lineUserId を除去し isMe/seed を付与）。 */
@@ -38,6 +39,14 @@ interface PubCsMatch {
   tiebreakSubmitted?: boolean;
   /** 対象者だけ: 今の回（1始まり）。申告に付けて送る */
   tiebreakRound?: number;
+  /** 対象者だけ: 今の回に自分が送った値（「申告を修正」でシートに入れる） */
+  tiebreakValue?: number;
+  /** 麻雀（新方式）の同点の人だけ: 選べる着順 */
+  tieRankOptions?: number[];
+  /** 麻雀（新方式）: 全員そろったのに合計が100,000点でない卓の合計 */
+  totalMismatch?: number;
+  /** 麻雀（新方式）: 選んだ着順が重なって選び直しになっている */
+  rankConflict?: boolean;
 }
 interface PubCsRound { type: string; label: string; advanceCount: number; matches: PubCsMatch[] }
 interface PubCsEvent {
@@ -104,7 +113,7 @@ function defaultRoundIndex(rounds: PubCsRound[]) {
   return open >= 0 ? open : rounds.length - 1;
 }
 
-type ReportBody = { points?: number; rank?: number; winner?: "me" | "opponent"; auto?: boolean; expectedStatus?: PubCsMatch["status"]; tiebreakRound?: number };
+type ReportBody = { points?: number; rank?: number; tieRank?: number; winner?: "me" | "opponent"; auto?: boolean; expectedStatus?: PubCsMatch["status"]; tiebreakRound?: number };
 
 /** 参加受付と公開トーナメントを表示する。game の既定は麻雀（呼び出し元を変えなくてよいように）。 */
 export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
@@ -584,6 +593,8 @@ function MatchCard({
   const iAmIn = match.players.some((p) => p.isMe);
   const tiebreak = match.status === "tiebreak";
   const winner = rules.report === "winner";
+  // 麻雀の tiebreak は「同点の人が着順を選ぶ」（追加の勝負はしない）
+  const pickRank = rules.game === "mahjong";
   const disputed = match.status === "disputed";
   const third = round.type === "third";
   const final = round.type === "final" || !next;
@@ -620,6 +631,13 @@ function MatchCard({
           </div>
         ))}
       </div>
+      {/* 麻雀（新方式）: 確定を止めている理由は、対象でない人にも見せる */}
+      {!done && match.totalMismatch != null && (
+        <p role="alert" className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">{mahjongTotalMessage(match.totalMismatch)}</p>
+      )}
+      {!done && match.rankConflict && (
+        <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">着順が重なっています。同点の人は着順を選び直してください</p>
+      )}
       {/* 自分の卓は本番でも申告可。デモは他卓を自動で進められる。 */}
       {!hideReport && !done && iAmIn && canReport && (
         winner ? (
@@ -638,15 +656,17 @@ function MatchCard({
             </Button>
           </>
         ) : tiebreak && !match.tiebreakMine ? (
-          <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-ink-muted)]">{rules.tiebreakLabel}待ち</p>
+          <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-ink-muted)]">{pickRank ? "同点の人が着順を選んでいます" : `${rules.tiebreakLabel}待ち`}</p>
         ) : (
           <>
             {tiebreak && match.tiebreakSubmitted && (
-              <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-green-text)]">{rules.tiebreakLabel}申告済み・相手待ち</p>
+              <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-green-text)]">
+                {pickRank ? "着順を選びました・同点の相手待ち" : `${rules.tiebreakLabel}申告済み・相手待ち`}
+              </p>
             )}
             <Button variant="primary" onClick={onInput} className="mt-3">
               {tiebreak
-                ? match.tiebreakSubmitted ? "申告を修正" : `${rules.tiebreakLabel}を申告`
+                ? match.tiebreakSubmitted ? "申告を修正" : pickRank ? "着順を選ぶ" : `${rules.tiebreakLabel}を申告`
                 : match.players.find((p) => p.isMe)?.points != null ? "申告を修正" : "結果を申告"}
             </Button>
           </>
@@ -732,21 +752,30 @@ function CsInputSheet({
     ? round?.type === "final" ? "決勝です。1位が優勝です。" : `上位${match.advanceCount ?? round?.advanceCount ?? 1}名が次へ進出。`
     : null;
   const n = match.players.length;
-  const iAmIn = match.players.some((p) => p.isMe);
-  const [points, setPoints] = useState("");
+  const me = match.players.find((p) => p.isMe);
+  const iAmIn = me != null;
+  // 「申告を修正」で開いたときは前回の値を入れておく
+  const [points, setPoints] = useState(me?.points != null ? String(Math.abs(me.points)) : "");
   // 持ち点欄は絶対値だけを持ち、符号はトグルで持つ。既定は＋。0点は符号に関わらず0。
-  const [sign, setSign] = useState<1 | -1>(1);
+  const [sign, setSign] = useState<1 | -1>(me?.points != null && me.points < 0 ? -1 : 1);
   const [rank, setRank] = useState<number | null>(null);
   const absPoints = Number(points);
   const pointsValid = points !== "" && Number.isInteger(absPoints) && absPoints % 100 === 0;
   const signedPoints = absPoints === 0 ? 0 : sign * absPoints;
-  const canSubmit = iAmIn && pointsValid && rank !== null && !busy;
+  // 新方式は持ち点だけ（着順は全員そろった時点で持ち点から自動）。旧方式は今までどおり着順も選ぶ
+  const canSubmit = iAmIn && pointsValid && (manual || rank !== null) && !busy;
 
   // 勝者を申告する種目（ビリヤード）・点数を申告する種目（ポーカー・ダーツ）は別シート（hooks の後ろで分岐する）。
   if (iAmIn && rules.report === "winner") {
     return (
       <WinnerInputSheet match={match} rules={rules} busy={busy} error={error}
         onClose={onClose} onReport={(winner) => onReport({ winner, expectedStatus: match.status })} />
+    );
+  }
+  if (iAmIn && manual && rules.game === "mahjong" && match.status === "tiebreak") {
+    return (
+      <TieRankSheet match={match} busy={busy} error={error} onClose={onClose}
+        onReport={(tieRank) => onReport({ tieRank, tiebreakRound: match.tiebreakRound, expectedStatus: "tiebreak" })} />
     );
   }
   if (iAmIn && rules.game !== "mahjong") {
@@ -762,7 +791,9 @@ function CsInputSheet({
       {iAmIn ? (
         <>
           <p className="text-[14px] text-[color:var(--eb-ink-muted)] mb-3">
-            自分の点数と順位だけを申告します（他の人の分は各自が申告）。
+            {manual
+              ? "自分の持ち点だけを申告します（他の人の分は各自が申告）。着順は持ち点から自動で決まります。"
+              : "自分の点数と順位だけを申告します（他の人の分は各自が申告）。"}
             {advancement ?? "1着のみ次へ進出。"}
           </p>
 
@@ -784,23 +815,27 @@ function CsInputSheet({
           </div>
           {n === 4 && <div className="text-[12px] text-[color:var(--eb-ink-muted)] mt-1.5">100点単位（同卓4人の合計が100,000点）。マイナス（箱下）は左の「−」を選択。</div>}
 
-          <label className="block text-[14px] font-bold text-[color:var(--eb-ink)] mt-5 mb-2">卓内順位</label>
-          <div className="flex gap-2">
-            {Array.from({ length: n }, (_, i) => i + 1).map((r) => (
-              <button
-                key={r}
-                onClick={() => setRank(r)}
-                className="flex-1 h-14 rounded-2xl text-[16px] font-bold transition-all"
-                style={
-                  rank === r
-                    ? { background: "var(--eb-green)", color: "#fff" }
-                    : { background: "var(--eb-tint)", color: "var(--eb-ink)" }
-                }
-              >
-                {r}<span className="text-[12px]">着</span>
-              </button>
-            ))}
-          </div>
+          {!manual && (
+            <>
+            <label className="block text-[14px] font-bold text-[color:var(--eb-ink)] mt-5 mb-2">卓内順位</label>
+            <div className="flex gap-2">
+              {Array.from({ length: n }, (_, i) => i + 1).map((r) => (
+                <button
+                  key={r}
+                  onClick={() => setRank(r)}
+                  className="flex-1 h-14 rounded-2xl text-[16px] font-bold transition-all"
+                  style={
+                    rank === r
+                      ? { background: "var(--eb-green)", color: "#fff" }
+                      : { background: "var(--eb-tint)", color: "var(--eb-ink)" }
+                  }
+                >
+                  {r}<span className="text-[12px]">着</span>
+                </button>
+              ))}
+            </div>
+            </>
+          )}
           <p className="text-[12px] text-[color:var(--eb-ink-muted)] mt-2.5">
             {advancement ?? "1着のみ次のラウンドへ進出します。"}
           </p>
@@ -814,7 +849,7 @@ function CsInputSheet({
             </Button>
             <Button
               variant="primary"
-              onClick={() => onReport({ points: signedPoints, rank: rank! })}
+              onClick={() => onReport(manual ? { points: signedPoints, expectedStatus: match.status } : { points: signedPoints, rank: rank! })}
               disabled={!canSubmit}
               loading={busy}
             >
@@ -843,6 +878,48 @@ function CsInputSheet({
   );
 }
 
+/**
+ * 麻雀（新方式）の同点の人が、同点の人の中での着順を選ぶシート。選べるのは同点の人の位置だけ（サーバーが返す）。
+ * 選んだ着順が重なったら、その人たちだけ選び直しになる。
+ */
+function TieRankSheet({ match, busy, error, onClose, onReport }: {
+  match: PubCsMatch;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onReport: (tieRank: number) => void;
+}) {
+  const [picked, setPicked] = useState<number | null>(match.tiebreakValue ?? null);
+  return (
+    <BottomSheet open title={`${match.label} の着順`} onClose={onClose}>
+      <p className="text-[14px] text-[color:var(--eb-ink-muted)] mb-3">
+        持ち点が同点の人がいます。同点の人どうしで決めた自分の着順を選んでください。
+      </p>
+      <div className="flex gap-2">
+        {(match.tieRankOptions ?? []).map((r) => (
+          <button
+            key={r}
+            type="button"
+            aria-label={`${r}着`}
+            aria-pressed={picked === r}
+            onClick={() => setPicked(r)}
+            className="flex-1 h-14 rounded-2xl text-[16px] font-bold transition-all"
+            style={picked === r ? { background: "var(--eb-green)", color: "#fff" } : { background: "var(--eb-tint)", color: "var(--eb-ink)" }}
+          >
+            {r}<span className="text-[12px]">着</span>
+          </button>
+        ))}
+      </div>
+      <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">同点の全員が選ぶと確定し、そのあとは直せません。</p>
+      {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
+      <div className="mt-6 flex gap-2">
+        <Button variant="ghost" onClick={onClose}>キャンセル</Button>
+        <Button variant="primary" onClick={() => onReport(picked!)} disabled={picked === null || busy} loading={busy}>申告する</Button>
+      </div>
+    </BottomSheet>
+  );
+}
+
 const CHIPS_MAX = 1_000_000;
 
 /**
@@ -861,7 +938,9 @@ function ChipsInputSheet({ match, rules, advancement, busy, error, onClose, onRe
 }) {
   const tiebreak = match.status === "tiebreak";
   const label = tiebreak ? `${rules.tiebreakLabel}の${rules.scoreLabel}` : rules.reportLabel;
-  const [chips, setChips] = useState("");
+  // 「申告を修正」で開いたときは前回の値を入れておく（追加勝負中は今の回に送った値）
+  const previous = tiebreak ? match.tiebreakValue : match.players.find((p) => p.isMe)?.points;
+  const [chips, setChips] = useState(previous != null ? String(previous) : "");
   const [confirming, setConfirming] = useState(false);
   const value = Number(chips);
   const valid = chips !== "" && Number.isInteger(value) && value >= 0 && value <= CHIPS_MAX;

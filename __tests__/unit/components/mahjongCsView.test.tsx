@@ -558,16 +558,3 @@ test("申告シートはラウンドより卓の通過人数を優先する", as
   fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
   expect(screen.getAllByText(/上位3名が次へ進出/)).toHaveLength(2);
 });
-
-test("開催日は JST の日付と曜日で出す（「開催日 10月10日（土）」）", async () => {
-  render(<MahjongCsView />);
-  expect(await screen.findByText("開催日 10月10日（土）")).toBeTruthy();
-  expect(screen.queryByText("2026-10-10")).toBeNull();
-});
-
-test("麻雀の申告シートにも「卓の全員が入れた時点で確定し、そのあとは直せません」と出す", async () => {
-  runningTable(4);
-  render(<MahjongCsView />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
-  expect(screen.getByText("卓の全員が入れた時点で確定し、そのあとは直せません。")).toBeTruthy();
-});

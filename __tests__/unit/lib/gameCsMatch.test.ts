@@ -1,4 +1,4 @@
-import { cutsFor, evaluateScoreMatch, podiumOf, withTiebreak } from "@/lib/gameCsMatch";
+import { cutsFor, evaluateMahjongMatch, evaluateScoreMatch, podiumOf, withTiebreak } from "@/lib/gameCsMatch";
 import type { MahjongCsMatchPlayer } from "@/types";
 
 const p = (id: string, points: number | null, tiebreakPoints?: number[]): MahjongCsMatchPlayer =>
@@ -92,4 +92,31 @@ test("podiumOf は順位から金銀銅。3名未満なら銅は null", () => {
   expect(podiumOf(r.players)).toEqual({ gold: "b", silver: "c", bronze: "a" });
   const two = evaluateScoreMatch([p("a", 10), p("b", 30)], cutsFor(true, 1));
   expect(podiumOf(two.players)).toEqual({ gold: "b", silver: "a", bronze: null });
+});
+
+describe("麻雀: 着順は持ち点から自動。同点の人だけ着順を選ぶ（小さい着順が上）", () => {
+  test("同点がなければ持ち点の高い順で確定", () => {
+    const r = evaluateMahjongMatch([p("a", 20000), p("b", 40000), p("c", 10000), p("d", 30000)]);
+    expect(r.status).toBe("completed");
+    expect(ranks(r)).toEqual({ b: 1, d: 2, a: 3, c: 4 });
+  });
+  test("通過に関係ない3・4着の同点でも、着順を選ぶまで確定しない", () => {
+    const r = evaluateMahjongMatch([p("a", 40000), p("b", 30000), p("c", 15000), p("d", 15000)]);
+    expect(r.status).toBe("tiebreak");
+    expect(r.tiebreakLevel).toEqual({ c: 1, d: 1 });
+  });
+  test("選んだ着順の小さいほうが上。重なったらその人たちだけ次の回", () => {
+    const done = evaluateMahjongMatch([p("a", 40000), p("b", 30000), p("c", 15000, [4]), p("d", 15000, [3])]);
+    expect(done.status).toBe("completed");
+    expect(ranks(done)).toEqual({ a: 1, b: 2, d: 3, c: 4 });
+    const again = evaluateMahjongMatch([p("a", 40000), p("b", 20000, [2]), p("c", 20000, [2]), p("d", 20000, [4])]);
+    expect(again.status).toBe("tiebreak");
+    expect(again.tiebreakLevel).toEqual({ b: 2, c: 2 });
+    expect(ranks(again)).toMatchObject({ a: 1, d: 4 });
+  });
+  test("4人の合計が100,000点でなければ申告待ちのまま、合計を返す", () => {
+    const r = evaluateMahjongMatch([p("a", 40000), p("b", 30000), p("c", 20000), p("d", 9000)]);
+    expect(r).toMatchObject({ status: "reporting", total: 99000 });
+    expect(evaluateMahjongMatch([p("a", 40000), p("b", 30000), p("c", 20000), p("d", null)]).total).toBeUndefined();
+  });
 });

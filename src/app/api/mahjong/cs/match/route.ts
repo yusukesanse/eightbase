@@ -5,21 +5,25 @@ import { isProduction } from "@/lib/env";
 import { advanceCsRound, isRoundComplete, validateCsMatch } from "@/lib/mahjongCs";
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import { isManualCs } from "@/lib/mahjongCsEntry";
-import { MAHJONG_TABLE_TOTAL, type MahjongCsEvent } from "@/types";
+import { evaluateMahjongMatch, mahjongTotalMessage, tieRankOptions, withTiebreak } from "@/lib/gameCsMatch";
+import { MAHJONG_TABLE_TOTAL, type MahjongCsEvent, type MahjongCsMatch } from "@/types";
 
 export const dynamic = "force-dynamic";
 
 /**
  * PATCH /api/mahjong/cs/match  — CS結果の自己申告（本番・デモ共通）
  *
- * リーグ申告と同じ「自己申告」方式: 各ユーザーは自分の点数＋順位だけを送る
- *（他人の結果は操作不可）。同卓の全員が揃い整合すれば確定。
+ * リーグ申告と同じ「自己申告」方式: 各ユーザーは自分の結果だけを送る（他人の結果は操作不可）。
+ * 新方式（capacity あり）: 持ち点だけを送る。着順は全員そろった時点で持ち点の高い順に自動で付ける（rank は送られても無視）。
+ *   同点があれば卓は tiebreak になり、同点の人だけが「同点の人の中での着順」を選ぶ（{ tieRank, tiebreakRound }）。
+ *   選んだ着順が重なったら、その人たちだけ次の回で選び直す。4人の合計が100,000点でなければ確定しない。
+ * 旧方式: 今までどおり点数＋順位を送り、同卓の全員が揃い整合すれば確定。
  * 新方式は上位advanceCount人が次ラウンドの札の席へ進出。旧方式は1着のみ進出。
  * - 本番/実イベント: 各自が自分の結果のみ入力。全員揃うまで status=reporting。
  * - デモ（非本番＋demoDummy）: 同卓ダミーを自動補完して即成立。全ダミー卓は auto で自動確定。
  * 並行申告の取りこぼしを防ぐため transaction 内で更新する。
  *
- * body: { csEventId, matchId, points?, rank?, auto? }
+ * body: { csEventId, matchId, points?, rank?（旧方式だけ）, tieRank?, tiebreakRound?, expectedStatus?, auto? }
  */
 
 // 順位→持ち点の標準配分（人数別）。4人卓は合計100,000点。
@@ -30,6 +34,45 @@ const STD: Record<number, number[]> = {
   4: [40000, 30000, 20000, 10000],
 };
 const std = (n: number, rank: number) => (STD[n] ?? STD[4])[rank - 1] ?? 0;
+
+/**
+ * 新方式の自己申告を卓に入れる（判定はこのあと evaluateMahjongMatch）。拒否するときだけ応答を返す。
+ * - 着順を選んでいる間（tiebreak）: 同点の人が、同点の人の中での着順を選ぶ。回番号が今の回と違えば古い画面からの送信
+ *   （ポーカー・ダーツの追加勝負と同じ考え方）。持ち点だけの送信もここで 409 になる。
+ * - それ以外: 持ち点だけ。着順は全員そろった時点で持ち点から付ける（送られた rank は使わない）。
+ */
+function applyManualReport(
+  match: MahjongCsMatch, userId: string, body: { points?: unknown; tieRank?: unknown; tiebreakRound?: unknown } | null, isDemo: boolean,
+): { status: 400 | 409; error: string } | null {
+  if (match.status === "tiebreak") {
+    const pre = evaluateMahjongMatch(match.players);
+    const level = pre.tiebreakLevel[userId];
+    if (!level) return { status: 409, error: "着順を選ぶ対象ではありません" };
+    if (body?.tiebreakRound !== level) return { status: 409, error: "画面が古くなっています。更新してください" };
+    const tieRank = body?.tieRank;
+    if (typeof tieRank !== "number" || !tieRankOptions(pre, userId).includes(tieRank)) return { status: 400, error: "着順が不正です" };
+    match.players = withTiebreak(match.players, userId, level, tieRank);
+    return null;
+  }
+  const points = Number(body?.points);
+  if (!Number.isInteger(points) || points % 100 !== 0 || points < -200000 || points > 200000) {
+    return { status: 400, error: "点数は100点単位の整数で入力してください" };
+  }
+  match.players = match.players.map((p) => (p.lineUserId === userId ? { ...p, points } : p));
+  if (isDemo && match.players.length === 4) {
+    // DEV-ONLY デモ補完: 自分の申告値はそのまま、同卓のダミーへ残りを重ならないよう配る（合計100,000）
+    const rest = MAHJONG_TABLE_TOTAL - points;
+    const base = Math.floor(rest / 300) * 100;
+    for (let d = 1000; ; d += 100) {
+      const others = [base + d, base, rest - 2 * base - d];
+      if (new Set([points, ...others]).size < 4) continue; // d を広げればいずれ4人とも別の値になる
+      let i = 0;
+      match.players = match.players.map((p) => (p.lineUserId === userId ? p : { ...p, points: others[i++] }));
+      break;
+    }
+  }
+  return null;
+}
 
 export async function PATCH(req: NextRequest) {
   try {
@@ -85,13 +128,23 @@ export async function PATCH(req: NextRequest) {
 
       const n = match.players.length;
       const iAmIn = match.players.some((p) => p.lineUserId === userId);
+      const manual = isManualCs(event);
+      // 画面で見ていた卓の状態。送られたときだけ照合する（持ち点のシートを開いている間に着順の選択へ変わった等）
+      const expectedStatus: unknown = body?.expectedStatus;
+      if (manual && (expectedStatus === "reporting" || expectedStatus === "tiebreak") && match.status !== expectedStatus) {
+        return { status: 409 as const, error: "卓の状態が変わりました。画面を更新してください" };
+      }
 
       if (auto) {
         // DEV-ONLY: デモの全ダミー卓を自動確定（並び順に順位・標準点）。
         if (!isDemo) return { status: 403 as const, error: "この操作はデモCSでのみ利用できます" };
         match.players = match.players.map((p, i) => ({ ...p, rank: i + 1, points: std(n, i + 1) }));
+      } else if (manual) {
+        if (!iAmIn) return { status: 403 as const, error: "自分が参加していない卓は申告できません" };
+        const rejected = applyManualReport(match, userId, body, isDemo);
+        if (rejected) return rejected;
       } else {
-        // 自己申告: 自分の点数＋順位のみ。同卓者であること必須（他人の結果は操作不可）。
+        // 旧方式の自己申告: 自分の点数＋順位のみ。同卓者であること必須（他人の結果は操作不可）。
         if (!iAmIn) return { status: 403 as const, error: "自分が参加していない卓は申告できません" };
         const points = Number(body?.points);
         const rank = Number(body?.rank);
@@ -132,9 +185,20 @@ export async function PATCH(req: NextRequest) {
       }
 
       // 完了判定: 全員申告済み＆整合なら確定。未入力なら待機、合計不一致は保存して再入力を促す。
-      const allReported = match.players.every((p) => p.points !== null && p.rank !== null);
-      const v = allReported ? validateCsMatch(match.players) : { ok: false, error: undefined as string | undefined };
-      match.status = v.ok ? "completed" : "reporting";
+      let allReported: boolean;
+      let v: { ok: boolean; error?: string };
+      if (manual) {
+        // 新方式: 着順を持ち点から付ける。同点は tiebreak（同点の人が着順を選ぶ）
+        const ev = evaluateMahjongMatch(match.players);
+        match.players = ev.players;
+        match.status = ev.status;
+        allReported = match.players.every((p) => p.points !== null);
+        v = { ok: ev.status === "completed", ...(ev.total !== undefined ? { error: mahjongTotalMessage(ev.total) } : {}) };
+      } else {
+        allReported = match.players.every((p) => p.points !== null && p.rank !== null);
+        v = allReported ? validateCsMatch(match.players) : { ok: false, error: undefined as string | undefined };
+        match.status = v.ok ? "completed" : "reporting";
+      }
 
       let championId = event.championId;
       let status = event.status;
@@ -165,8 +229,10 @@ export async function PATCH(req: NextRequest) {
         status: 200 as const,
         completed: v.ok,
         waiting: !allReported,
-        mismatch: allReported && !v.ok,
+        // 同点で着順を選んでいる間（tiebreak）は不一致ではない
+        mismatch: allReported && !v.ok && match.status !== "tiebreak",
         error: allReported && !v.ok ? v.error : undefined,
+        matchStatus: match.status,
         eventStatus: status,
         championId: championId ?? null,
       };
@@ -181,6 +247,7 @@ export async function PATCH(req: NextRequest) {
       waiting: result.waiting,
       mismatch: result.mismatch,
       error: result.error,
+      matchStatus: result.matchStatus,
       status: result.eventStatus,
       championId: result.championId,
     });

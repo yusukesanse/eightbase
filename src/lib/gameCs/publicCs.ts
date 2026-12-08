@@ -8,7 +8,7 @@ import { getActiveSeason } from "@/lib/mahjong";
 import { ensureCsClosed } from "@/lib/mahjongCsServer";
 import { isManualCs, waitlistPosition } from "@/lib/mahjongCsEntry";
 import { ticketLabel } from "@/lib/mahjongCsBracket";
-import { cutsFor, evaluateScoreMatch, legacyPoints } from "@/lib/gameCsMatch";
+import { cutsFor, evaluateCsMatch, evaluateMahjongMatch, legacyPoints, tieRankOptions } from "@/lib/gameCsMatch";
 import { legacyWinRank } from "@/lib/gameCsWinnerMatch";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent } from "@/types";
@@ -20,6 +20,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
   const manual = isManualCs(event);
   // 勝った人を申告する種目（ビリヤード）。他種目の応答にはキーを足さない
   const winner = rules.report === "winner";
+  // 麻雀の新方式だけ: 着順は持ち点から自動（同点は着順を選ぶ・合計の不一致を見せる）
+  const mahjong = rules.game === "mahjong" && isManualCs(event);
   const entries = event.entries ?? [];
   const mine = entries.find((e) => e.lineUserId === userId);
   const legacyEntered = event.entrants.some((e) => e.lineUserId === userId);
@@ -92,11 +94,14 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
       label: r.label,
       advanceCount: r.advanceCount,
       matches: r.matches.map((m) => {
-        // 麻雀では tiebreak にならないので tiebreakMine は常に false・tiebreakSubmitted は出ない（evaluate は純関数・読み取りなし）
+        // 追加勝負（麻雀は同点の人の着順選び）の対象か。evaluate は純関数・読み取りなし
         const tb = m.status === "tiebreak"
-          ? evaluateScoreMatch(m.players, cutsFor(r.type === "final", m.advanceCount ?? r.advanceCount)) : null;
+          ? evaluateCsMatch(rules.game, m.players, cutsFor(r.type === "final", m.advanceCount ?? r.advanceCount)) : null;
         const level = tb?.tiebreakLevel[userId];
         const tiebreakMine = !!level;
+        const myTiebreakValue = level ? m.players.find((p) => p.lineUserId === userId)?.tiebreakPoints?.[level - 1] : undefined;
+        // 麻雀（新方式）: 全員そろったのに合計が100,000点でない卓は、その合計を卓の全員に見せる
+        const total = mahjong && m.status === "reporting" ? evaluateMahjongMatch(m.players).total : undefined;
         return {
           matchId: m.matchId, label: m.label, status: m.status, players: m.players.map((p) => player(p, m.claims)),
           ...(typeof m.advanceCount === "number" ? { advanceCount: m.advanceCount } : {}),
@@ -113,8 +118,15 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
           ...(tiebreakMine ? {
             // 今の回（1始まり）。画面は申告にこの番号を付ける
             tiebreakRound: level!,
-            tiebreakSubmitted: m.players.find((p) => p.lineUserId === userId)?.tiebreakPoints?.[level! - 1] != null,
+            tiebreakSubmitted: myTiebreakValue != null,
+            // 自分が今の回に送った値（「申告を修正」でシートに入れる）
+            ...(myTiebreakValue != null ? { tiebreakValue: myTiebreakValue } : {}),
+            // 麻雀: 選べる着順（同点の人たちの位置）
+            ...(mahjong ? { tieRankOptions: tieRankOptions(tb!, userId) } : {}),
           } : {}),
+          ...(total !== undefined ? { totalMismatch: total } : {}),
+          // 麻雀: 選んだ着順が重なって選び直しになっている（2回目以降）。卓の全員に見せる
+          ...(mahjong && tb ? { rankConflict: Object.values(tb.tiebreakLevel).some((l) => l >= 2) } : {}),
         };
       }),
     })),
