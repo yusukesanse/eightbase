@@ -100,15 +100,18 @@ test("選んだ着順が重なったら確定せず、全員に重なりを知�
   await send("c", { tieRank: 2, tiebreakRound: 1 });
   await send("d", { tieRank: 4, tiebreakRound: 1 });
   expect(match(db).status).toBe("tiebreak");
-  // 重なった b・c だけが選び直す。d は4着で決まり。対象でない a にも重なりが見える
+  // 選んだ着順（2・2・4）が選べる着順（2・3・4）と一致しないので、同点の3人とも選び直す（番号を詰めない）。
+  // 対象でない a にも重なりが見える
   expect(dto(db, "a")).toMatchObject({ rankConflict: true, tiebreakMine: false });
-  expect(dto(db, "b")).toMatchObject({ rankConflict: true, tiebreakMine: true, tiebreakRound: 2, tieRankOptions: [2, 3], tiebreakSubmitted: false });
-  expect(dto(db, "d").tiebreakMine).toBe(false);
+  expect(dto(db, "b")).toMatchObject({ rankConflict: true, tiebreakMine: true, tiebreakRound: 2, tieRankOptions: [2, 3, 4], tiebreakSubmitted: false });
+  expect(dto(db, "d")).toMatchObject({ tiebreakMine: true, tiebreakRound: 2 });
   const stale = await send("b", { tieRank: 3, tiebreakRound: 1 });
   expect(stale.status).toBe(409);
   expect((await stale.json()).error).toBe("画面が古くなっています。更新してください");
   await send("b", { tieRank: 3, tiebreakRound: 2 });
   await send("c", { tieRank: 2, tiebreakRound: 2 });
+  expect(match(db).status).toBe("tiebreak");
+  await send("d", { tieRank: 4, tiebreakRound: 2 });
   expect(match(db).status).toBe("completed");
   expect(ranks(db)).toEqual({ a: 1, c: 2, b: 3, d: 4 });
 });

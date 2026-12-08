@@ -22,21 +22,28 @@ export interface ScoreMatchResult {
   tiebreakLevel: Record<string, number>;
 }
 
-/** pickRank＝追加勝負の値が「選んだ着順」の種目（麻雀）。小さいほうが上になる。 */
+/** 追加勝負の値を捨てた選手（持ち点を書き直した・卓が申告待ちに戻った）。 */
+function dropTiebreak(p: P): P {
+  const { tiebreakPoints: _tiebreakPoints, ...rest } = p;
+  return rest;
+}
+
+/**
+ * pickRank＝追加勝負の値が「選んだ着順」の種目（麻雀）。選んだ着順が選べる着順（同点の人たちの位置）と
+ * ぴったり一致したときだけ確定し、重なり・抜けがあれば同点の全員が次の回で選び直す（番号を詰めない）。
+ * 欠席者: 見ている値（持ち点・その回の追加勝負の値）が無い欠席者は、その組の最後に席順で並べ、残りの人だけで決める。
+ *  - 持ち点の無い欠席者（来なかった人）は卓の最下位。
+ *  - 追加勝負の値を出さずに帰って欠席にされた人は、同点の組の中で最下位。
+ */
 export function evaluateScoreMatch(all: P[], cuts: number[], pickRank = false): ScoreMatchResult {
-  // 欠席者は値が無くても確定を妨げない。順位・同点の追加勝負は出席者だけで決め、欠席者は後ろに席順で並べる
-  const players = all.filter((x) => !x.absent);
-  const away = all.filter((x) => x.absent);
-  if (players.some((x) => x.points == null)) {
-    return { status: "reporting", players: all, tiebreakIds: [], tiebreakLevel: {} };
+  if (all.some((x) => !x.absent && x.points == null)) {
+    // 申告待ちに戻った卓は追加勝負の値を捨てる（顔ぶれの変わった同点に古い値を効かせない）
+    return { status: "reporting", players: all.map(dropTiebreak), tiebreakIds: [], tiebreakLevel: {} };
   }
   // 位置 start（1始まり）から size 人の同点の組が、どれかの境目をまたぐか
   const crosses = (start: number, size: number) => cuts.some((k) => start <= k && k <= start + size - 2);
-  const keyAt = (x: P, level: number): number | undefined => {
-    if (level === 0) return x.points as number;
-    const v = x.tiebreakPoints?.[level - 1];
-    return v == null ? undefined : pickRank ? -v : v;
-  };
+  const keyAt = (x: P, level: number): number | null | undefined =>
+    (level === 0 ? x.points : x.tiebreakPoints?.[level - 1]);
   const out: P[] = [];
   const tiebreakLevel: Record<string, number> = {};
 
@@ -46,11 +53,24 @@ export function evaluateScoreMatch(all: P[], cuts: number[], pickRank = false): 
       for (const x of group) out.push({ ...x, rank: pos });
       return;
     }
+    const away = group.filter((x) => x.absent && keyAt(x, level) == null);
+    if (away.length > 0) {
+      const here = group.filter((x) => !away.includes(x));
+      if (here.length > 0) settle(here, pos, level);
+      away.forEach((x, i) => out.push({ ...x, rank: pos + here.length + i }));
+      return;
+    }
     if (group.some((x) => keyAt(x, level) == null)) {
       for (const x of group) {
         tiebreakLevel[x.lineUserId] = level;
         out.push({ ...x, rank: pos });
       }
+      return;
+    }
+    if (pickRank && level > 0) {
+      const byPick = [...group].sort((a, b) => (keyAt(a, level) as number) - (keyAt(b, level) as number));
+      if (byPick.some((x, i) => keyAt(x, level) !== pos + i)) settle(group, pos, level + 1);
+      else byPick.forEach((x, i) => out.push({ ...x, rank: pos + i }));
       return;
     }
     const sorted = [...group].sort((a, b) => (keyAt(b, level) as number) - (keyAt(a, level) as number));
@@ -61,8 +81,7 @@ export function evaluateScoreMatch(all: P[], cuts: number[], pickRank = false): 
       i = j;
     }
   };
-  settle(players, 1, 0);
-  away.forEach((x, i) => out.push({ ...x, rank: players.length + i + 1 }));
+  settle(all, 1, 0);
 
   const tiebreakIds = Object.keys(tiebreakLevel);
   return tiebreakIds.length > 0
@@ -79,7 +98,7 @@ export function evaluateMahjongMatch(players: P[]): ScoreMatchResult & { total?:
   // 欠席者がいる卓は合計を確かめない（欠席者は持ち点なしの最下位。points が空なのでここを通らない）
   if (players.length === 4 && players.every((x) => x.points != null)) {
     const total = players.reduce((s, x) => s + (x.points as number), 0);
-    if (total !== MAHJONG_TABLE_TOTAL) return { status: "reporting", players, tiebreakIds: [], tiebreakLevel: {}, total };
+    if (total !== MAHJONG_TABLE_TOTAL) return { status: "reporting", players: players.map(dropTiebreak), tiebreakIds: [], tiebreakLevel: {}, total };
   }
   return evaluateScoreMatch(players, [1, 2, 3], true);
 }
@@ -112,6 +131,30 @@ export function withTiebreak(players: P[], lineUserId: string, level: number, va
   });
 }
 
+/** 自分の持ち点を入れる（書き直す）。その人の欠席と、前に出した追加勝負の値は消える。 */
+export function withPoints(p: P, points: number): P {
+  return { ...dropTiebreak(present(p)), points };
+}
+
+/**
+ * 持ち点の無い欠席者（来なかった人）が遅れて来て持ち点を入れる。同点の顔ぶれが変わりうるので、
+ * 卓の全員の追加勝負の値を捨てて最初からやり直す。
+ */
+export function rejoin(players: P[], lineUserId: string, points: number): P[] {
+  return players.map((x) => (x.lineUserId === lineUserId ? withPoints(x, points) : dropTiebreak(x)));
+}
+
+/**
+ * 「その人は今出すべきものを出し終えているか」（点数の種目）。持ち点があり、追加勝負の対象なら今の回の値も出している。
+ * 欠席にできるのは出し終えていない人だけで、押せるのは出し終えた人だけ（markAbsent の reported に渡す）。
+ */
+export function reportedIn(result: ScoreMatchResult): (p: P) => boolean {
+  return (p) => {
+    const level = result.tiebreakLevel[p.lineUserId];
+    return p.points != null && (!level || p.tiebreakPoints?.[level - 1] != null);
+  };
+}
+
 /** 決勝卓の着順から金銀銅を出す。欠席者は表彰しない（その順位は null）。 */
 export function podiumOf(players: P[]): { gold: string | null; silver: string | null; bronze: string | null } {
   const sorted = [...players].sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
@@ -141,12 +184,13 @@ export type AbsentResult = { ok: true; players: P[] } | { ok: false; status: 400
 /**
  * 同卓の人が targetId を欠席にする／欠席を取り消す。卓が未確定・席がそろっていることは呼ぶ側で確かめる。
  * - 欠席にする: 押す人は卓にいて欠席でない。mustReport の種目は押す人が自分の結果を申告済み。対象は同じ卓の別人で、まだ申告していない人。
- * - 取り消す: 同卓の誰でも。
+ * - 取り消す: 同卓の誰でも。ただし追加勝負の途中（tiebreak）は本人だけ（同卓の人が外すと、出ている追加勝負の値を残したまま
+ *   持ち点を書き直せてしまう）。本人は持ち点が無ければ持ち点の申告で、あれば自分の欠席の取り消しで復帰する。
  * reported は「その人が自分の結果を申告済みか」（点数の種目は points、勝者を申告する種目は claims）。
  */
 export function markAbsent(
   players: P[], actorId: string, targetId: string | undefined, absent: boolean,
-  reported: (p: P) => boolean, mustReport: boolean,
+  reported: (p: P) => boolean, mustReport: boolean, tiebreak = false,
 ): AbsentResult {
   const actor = players.find((x) => x.lineUserId === actorId);
   const target = players.find((x) => x.lineUserId === targetId);
@@ -154,6 +198,7 @@ export function markAbsent(
   if (!target) return { ok: false, status: 400, error: "欠席にする人が同じ卓にいません" };
   if (!absent) {
     if (!target.absent) return { ok: false, status: 409, error: "この人は欠席になっていません" };
+    if (tiebreak && target !== actor) return { ok: false, status: 409, error: "同点の決着がつくまで取り消せません。本人が操作すると欠席が外れます" };
     return { ok: true, players: players.map((x) => (x === target ? present(x) : x)) };
   }
   if (target === actor) return { ok: false, status: 400, error: "自分を欠席にはできません" };
