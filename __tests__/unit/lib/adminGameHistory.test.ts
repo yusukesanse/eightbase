@@ -151,3 +151,22 @@ describe("ポーカー", () => {
     expect(applyPokerEdit(pokerDay(), { gameIndex: 1, values: { a: 15000 } })).toMatchObject({ ok: true, changed: false });
   });
 });
+
+describe("レビュー指摘の再発防止", () => {
+  // 旧データに matchId の無い試合があっても、edit が null や matchId なしなら例外にせず拒否する（以前は 500）。
+  test.each([null, { winnerId: "a", loserBalls: 3 }, { matchId: 1, winnerId: "a", loserBalls: 3 }])(
+    "ビリヤード: matchId の無い旧試合がある日に edit=%p を送っても、落ちずに拒否", (edit) => {
+      const day = billiardsDay();
+      delete (day.matches[0] as { matchId?: string }).matchId;
+      expect(applyBilliardsEdit(day, edit).ok).toBe(false);
+    });
+
+  test("ダーツ: クリケットのチームを棄権に直すと、そのチームの全員が 0pt・順位なしになる", () => {
+    const day = dayOf(applyDartsEdit(dartsDay(), { kind: "cricket", values: { t1: null } }));
+    const scores = computeDartsDayScores(day);
+    for (const id of ["a", "b"]) {
+      expect(scores.find((s) => s.lineUserId === id)!.details.events[2]).toMatchObject({ value: null, rank: null, points: 0 });
+    }
+    expect(scores.find((s) => s.lineUserId === "c")!.details.events[2]).toMatchObject({ value: 100, rank: 1 });
+  });
+});

@@ -11,6 +11,7 @@
 
 import { getDb } from "@/lib/firebaseAdmin";
 import { writeAuditLog } from "@/lib/auditLog";
+import { todayJst } from "@/lib/date";
 import { isValidDartsReportValue } from "@/lib/dartsEntryValidation";
 import { computeDartsDayScores, computeDartsEventResults } from "@/lib/dartsDay";
 import { computeBilliardsDayScores } from "@/lib/billiardsDay";
@@ -88,9 +89,10 @@ export function applyDartsEdit(src: DartsDayState, edit: unknown): ApplyResult<D
 export function applyBilliardsEdit(src: BilliardsDayState, edit: unknown): ApplyResult<BilliardsDayState> {
   const e = asObject(edit);
   const day = structuredClone(src);
-  const m = (day.matches ?? []).find((x) => x.matchId === e?.matchId);
-  if (!m) return fail("対象の試合が見つかりません");
-  const { winnerId, loserBalls } = e as { winnerId: unknown; loserBalls: unknown };
+  // matchId が文字列でなければ先に拒否（matchId の無い旧データの試合に undefined 同士で当たらないように）。
+  const m = typeof e?.matchId === "string" ? (day.matches ?? []).find((x) => x.matchId === e.matchId) : undefined;
+  if (!e || !m) return fail("対象の試合が見つかりません");
+  const { winnerId, loserBalls } = e;
   if (winnerId !== m.winnerId && winnerId !== m.loserId) return fail("勝者は対戦した2人から選んでください");
   if (typeof loserBalls !== "number" || !Number.isInteger(loserBalls) || loserBalls < 0 || loserBalls > BILLIARDS_MAX_LOSER_BALLS) {
     return fail(`敗者の玉数は0〜${BILLIARDS_MAX_LOSER_BALLS}で入力してください`);
@@ -189,6 +191,31 @@ function pokerRecords(day: PokerDayState): HistoryRecord[] {
 // ─── 種目の呼び分け（差はここだけ） ──────────────────────────────────────────
 
 interface BaseDay { eventDate: string; participants: Member[]; finishedAt?: string | null }
+
+/**
+ * 終了した開催日か。一覧・詳細・修正のすべてがこの1つで判定する（別々に書くと「一覧に出るのに直せない」になる）。
+ * ポーカーだけ、終了の印（finishedAt）が無くても「過ぎた日で、確定済みの試合が1つ以上ある」なら終了とみなす
+ * （2026-11-26 より前のポーカーには finishedAt を書く経路が無かった）。本番は TZ=UTC なので「今日」は JST で比べる。
+ */
+export function isFinishedDay(game: HistoryGame, day: BaseDay, today: string = todayJst()): boolean {
+  if (day.finishedAt) return true;
+  return (
+    game === "poker" &&
+    day.eventDate < today &&
+    ((day as unknown as PokerDayState).games ?? []).some((g) => g.status === "confirmed")
+  );
+}
+
+/**
+ * 計算と表示に使う名簿を「その日の scores が保存されている人」に揃えたコピーを返す（day 自体は書き換えない）。
+ * 終了後に名簿の paid が変わる（後から入金確認された等）と、当日の純関数はその人も母数に入れてしまい、
+ * 本日終了のときと違う順位・pt になったり、新しい scores が作られたりする。終了時と同じ母数に戻すため。
+ */
+function withFinishRoster<D extends BaseDay>(day: D, scoredIds: Set<string>): D {
+  return { ...day, participants: day.participants.filter((p) => scoredIds.has(p.lineUserId)) };
+}
+const scoredIdsOf = (docs: { data: () => FirebaseFirestore.DocumentData }[]) =>
+  new Set(docs.map((d) => d.data().lineUserId as string));
 interface GameDef<D> {
   apply: (day: D, edit: unknown) => ApplyResult<D>;
   /** 当日の「本日終了」と同じ純関数。再実装しない。 */
@@ -213,7 +240,7 @@ export async function listFinishedDays(game: HistoryGame, seasonId: string) {
   const snap = await getDb().collection(`${game}DayState`).where("seasonId", "==", seasonId).get();
   return snap.docs
     .map((d) => d.data() as BaseDay)
-    .filter((d) => d.finishedAt)
+    .filter((d) => isFinishedDay(game, d))
     .map((d) => ({ eventDate: d.eventDate, participantCount: (d.participants ?? []).length }))
     .sort((a, b) => b.eventDate.localeCompare(a.eventDate));
 }
@@ -225,7 +252,7 @@ export async function getHistoryDay(game: HistoryGame, seasonId: string, eventDa
     getDb().collection("scores").where("gameId", "==", gameIdOf(game, seasonId, eventDate)).get(),
   ]);
   const day = daySnap.data() as BaseDay | undefined;
-  if (!day?.finishedAt) return null;
+  if (!day || !isFinishedDay(game, day)) return null;
   const name = nameOf(day);
   const totals = scoreSnap.docs
     .map((d) => d.data())
@@ -236,7 +263,8 @@ export async function getHistoryDay(game: HistoryGame, seasonId: string, eventDa
       dayRank: Number(s.details?.dayRank) || 0,
     }))
     .sort((a, b) => a.dayRank - b.dayRank || a.displayName.localeCompare(b.displayName, "ja"));
-  return { eventDate, finishedAt: day.finishedAt, records: defOf(game).records(day), totals };
+  const records = defOf(game).records(withFinishRoster(day, scoredIdsOf(scoreSnap.docs)));
+  return { eventDate, finishedAt: day.finishedAt ?? null, records, totals };
 }
 
 // ─── 直す ────────────────────────────────────────────────────────────────────
@@ -260,7 +288,7 @@ export async function editHistoryDay(a: {
     const snap = await tx.get(dayRef);
     if (!snap.exists) return { ok: false as const, status: 404, error: "この開催日の記録がありません" };
     const day = snap.data() as BaseDay;
-    if (!day.finishedAt) {
+    if (!isFinishedDay(game, day)) {
       return { ok: false as const, status: 409, error: "まだ終了していない開催日です。当日の画面で直してください" };
     }
     const applied = def.apply(day, a.edit);
@@ -269,6 +297,9 @@ export async function editHistoryDay(a: {
 
     // 読み取りはここまでで済ませる（この後は書き込みだけ）。直す前の合計は保存済みの値を監査に残す。
     const stored = await tx.get(db.collection("scores").where("gameId", "==", gameId));
+    if (stored.empty) {
+      return { ok: false as const, status: 409, error: "この開催日の成績が保存されていないため、直せません" };
+    }
     const storedById = new Map(stored.docs.map((d) => [d.id, d.data()]));
 
     const now = new Date().toISOString();
@@ -277,7 +308,7 @@ export async function editHistoryDay(a: {
     // scores のフィールドは各 finish*Day / confirmPokerGame と同じ。createdAt は書かない（merge で元の値を保つ）。
     const memberById = new Map(day.participants.map((p) => [p.lineUserId, p]));
     const totals: Record<string, { before: number | null; after: number }> = {};
-    for (const s of def.scores(applied.day)) {
+    for (const s of def.scores(withFinishRoster(applied.day, scoredIdsOf(stored.docs)))) {
       const docId = `${gameId}-${s.lineUserId}`;
       const prev = storedById.get(docId);
       const m = memberById.get(s.lineUserId);

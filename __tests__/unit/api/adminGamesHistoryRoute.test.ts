@@ -79,7 +79,7 @@ const SEASON = "s1";
 const DATE = "2026-12-01";
 const DAY_ID = `${SEASON}_${DATE}`;
 const T = "2026-12-01T10:00:00.000Z";
-const members = (ids: string[]) => ids.map((id) => ({ lineUserId: id, displayName: `選手${id}`, paid: true }));
+const members = (ids: string[]) => ids.map((id) => ({ lineUserId: id, displayName: `選手${id}`, paid: true as boolean }));
 const rep = (values: Record<string, number | null>) =>
   Object.fromEntries(Object.entries(values).map(([k, value]) => [k, { value, reportedAt: T }]));
 
@@ -277,6 +277,118 @@ describe("ポーカー", () => {
   test("上限（初期チップ×人数）を超えるチップは 400", async () => {
     await seed("poker", pokerDay());
     expect((await patch("poker", { gameIndex: 1, values: { c: 30001 } })).status).toBe(400);
+  });
+});
+
+describe("終了後に名簿の支払い状況が変わった日", () => {
+  /** 本日終了の時点では未払いだった人 e を、終了後に支払い済みにする（管理者の入金確認など）。 */
+  const payLater = (game: string) => {
+    const day = db.__get(`${game}DayState`, DAY_ID) as { participants: { lineUserId: string; paid: boolean }[] };
+    day.participants.find((p) => p.lineUserId === "e")!.paid = true;
+  };
+  const withUnpaid = <D extends { participants: ReturnType<typeof members> }>(day: D): D =>
+    ({ ...day, participants: [...day.participants, { lineUserId: "e", displayName: "選手e", paid: false }] });
+
+  test("ダーツ: 直しても scores は増えず、本日終了のときと同じ母数で計算される", async () => {
+    await seed("darts", withUnpaid(dartsDay()));
+    expect(Object.keys(db.__all("scores"))).toHaveLength(4);
+    payLater("darts");
+    expect((await patch("darts", { kind: "countUp", values: { d: 500 } })).status).toBe(200);
+    const edited = db.__all("scores");
+    expect(Object.keys(edited)).toHaveLength(4);
+    const fresh = (await seed("darts", withUnpaid(dartsDay({ a: 400, b: 300, c: 200, d: 500 })))).__all("scores");
+    expect(core(edited)).toEqual(core(fresh));
+  });
+
+  test("ビリヤード: 直しても scores は増えず、当日順位も本日終了のときと同じ母数", async () => {
+    await seed("billiards", withUnpaid(billiardsDay()));
+    expect(Object.keys(db.__all("scores"))).toHaveLength(3);
+    payLater("billiards");
+    expect((await patch("billiards", { matchId: "m1", winnerId: "b", loserBalls: 2 })).status).toBe(200);
+    const edited = db.__all("scores");
+    expect(Object.keys(edited)).toHaveLength(3);
+    const fresh = (await seed("billiards", withUnpaid(billiardsDay({ winnerId: "b", loserId: "a", loserBalls: 2 })))).__all("scores");
+    expect(core(edited)).toEqual(core(fresh));
+  });
+
+  test("表示（GET の詳細）も、終了時に scores のある人だけを母数にする", async () => {
+    await seed("darts", withUnpaid(dartsDay()));
+    payLater("darts");
+    const { day } = await (await GET(getReq({ gameCategory: "darts", seasonId: SEASON, eventDate: DATE }))).json();
+    expect(day.records[0].rows.map((r: { key: string }) => r.key)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  test("保存済みの scores が1件も無い日は 409（直す元がない）で、何も書かない", async () => {
+    use(makeDb());
+    db.__set("dartsDayState", DAY_ID, { ...dartsDay(), finishedAt: T });
+    const before = JSON.stringify(db.__all("dartsDayState"));
+    expect((await patch("darts", { kind: "countUp", values: { d: 500 } })).status).toBe(409);
+    expect(db.__all("scores")).toEqual({});
+    expect(JSON.stringify(db.__all("dartsDayState"))).toBe(before);
+    expect(writeAuditLog).not.toHaveBeenCalled();
+  });
+});
+
+describe("ポーカー: 終了の印が無い昔の日（2026-11-26 より前は finishedAt を書いていなかった）", () => {
+  const OLD = "2026-11-01";
+  const game = (gameIndex: number, dealerId: string, status: string, chips: Record<string, number>) => ({
+    gameIndex, dealerId, status, startedAt: T, endedAt: T,
+    reports: Object.fromEntries(Object.entries(chips).map(([id, c]) => [id, { chips: c, reportedAt: T }])),
+  });
+  /** 昔の形: ディーラーは reports にいない。finishedAt なし。scores は確定のたびに書かれていた。 */
+  function seedLegacy(eventDate: string, games: ReturnType<typeof game>[]) {
+    db.__set("pokerDayState", `${SEASON}_${eventDate}`, {
+      seasonId: SEASON, eventDate, participants: members(["a", "b", "c"]), entryClosedAt: T, games, updatedAt: T,
+    });
+    const gameId = `poker-${SEASON}-${eventDate}`;
+    for (const id of ["a", "b", "c"]) {
+      const total = games.filter((g) => g.status === "confirmed").reduce((s, g) => s + (g.reports[id]?.chips ?? 0), 0);
+      if (!games.some((g) => g.status === "confirmed" && g.reports[id])) continue;
+      db.__set("scores", `${gameId}-${id}`, { gameId, gameCategory: "poker", lineUserId: id, seasonId: SEASON, totalScore: total, details: { dayRank: 0 }, createdAt: T, recordedBy: "dealer:a" });
+    }
+  }
+  const legacyScore = (eventDate: string, id: string) =>
+    db.__get("scores", `poker-${SEASON}-${eventDate}-${id}`) as { totalScore: number; createdAt: string; details: { dayRank: number; gamesPlayed: number } } | undefined;
+
+  test("過ぎた日で確定済みの試合があれば、一覧に出て、ディーラー抜きの記録も直せる", async () => {
+    use(makeDb());
+    seedLegacy(OLD, [game(1, "a", "confirmed", { b: 12000, c: 8000 })]);
+    const list = await (await GET(getReq({ gameCategory: "poker", seasonId: SEASON }))).json();
+    expect(list.days).toEqual([{ eventDate: OLD, participantCount: 3 }]);
+    expect((await GET(getReq({ gameCategory: "poker", seasonId: SEASON, eventDate: OLD }))).status).toBe(200);
+
+    // 上限は 初期チップ10000 × チップを入れた2人 = 20000。
+    expect((await patch("poker", { gameIndex: 1, values: { c: 20001 } }, { eventDate: OLD })).status).toBe(400);
+    expect((await patch("poker", { gameIndex: 1, values: { a: 100 } }, { eventDate: OLD })).status).toBe(400);
+    expect((await patch("poker", { gameIndex: 1, values: { c: 15000 } }, { eventDate: OLD })).status).toBe(200);
+    expect(legacyScore(OLD, "c")).toMatchObject({ totalScore: 15000, createdAt: T, details: { dayRank: 1 } });
+    expect(legacyScore(OLD, "b")).toMatchObject({ totalScore: 12000, details: { dayRank: 2 } });
+    expect(legacyScore(OLD, "a")).toBeUndefined();
+    expect((db.__get("pokerDayState", `${SEASON}_${OLD}`) as Data).finishedAt).toBeUndefined();
+  });
+
+  test("複数試合ある日は、直した試合と直していない試合を合わせて計算し直す", async () => {
+    use(makeDb());
+    seedLegacy(OLD, [game(1, "a", "confirmed", { b: 12000, c: 8000 }), game(2, "b", "confirmed", { a: 5000, c: 15000 })]);
+    expect((await patch("poker", { gameIndex: 1, values: { b: 20000 } }, { eventDate: OLD })).status).toBe(200);
+    expect(legacyScore(OLD, "b")).toMatchObject({ totalScore: 20000, details: { dayRank: 2, gamesPlayed: 1 } });
+    expect(legacyScore(OLD, "c")).toMatchObject({ totalScore: 23000, details: { dayRank: 1, gamesPlayed: 2 } });
+    expect(legacyScore(OLD, "a")).toMatchObject({ totalScore: 5000, details: { dayRank: 3, gamesPlayed: 1 } });
+  });
+
+  test("今日以降の日・確定済みの試合が無い日は、終了の印が無ければ出さず 409", async () => {
+    use(makeDb());
+    seedLegacy("2099-01-01", [game(1, "a", "confirmed", { b: 12000, c: 8000 })]);
+    seedLegacy("2026-10-01", [game(1, "a", "reporting", { b: 12000, c: 8000 })]);
+    expect((await (await GET(getReq({ gameCategory: "poker", seasonId: SEASON }))).json()).days).toEqual([]);
+    expect((await patch("poker", { gameIndex: 1, values: { c: 15000 } }, { eventDate: "2099-01-01" })).status).toBe(409);
+    expect((await GET(getReq({ gameCategory: "poker", seasonId: SEASON, eventDate: "2026-10-01" }))).status).toBe(404);
+  });
+
+  test("ダーツ・ビリヤードは、過ぎた日でも終了の印が無ければ 409 のまま", async () => {
+    use(makeDb());
+    db.__set("dartsDayState", `${SEASON}_${OLD}`, { ...dartsDay(), eventDate: OLD });
+    expect((await patch("darts", { kind: "countUp", values: { d: 500 } }, { eventDate: OLD })).status).toBe(409);
   });
 });
 
