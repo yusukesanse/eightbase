@@ -170,6 +170,11 @@ export function present(p: P): P {
   return rest;
 }
 
+/** 管理者が欠席のまま確定するときの選手（値なし）。すでに欠席の人は、誰が欠席にしたかを残す。 */
+export function asAbsent(p: P, by: string): P {
+  return { ...dropTiebreak(p), points: null, rank: null, absent: true, absentBy: p.absentBy ?? by };
+}
+
 /**
  * 欠席にする相手。画面は他人の lineUserId を持たない（公開DTOが落としている）ので、卓の中の並び位置（targetIndex）でも指せる。
  * 並びが変わるのは卓の状態が変わったときだけで、それは申告と同じ expectedStatus の照合で弾く。

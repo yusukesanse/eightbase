@@ -9,7 +9,7 @@ import { checkAdminAuth } from "@/lib/adminAuth";
 import { validateCsMatch, isRoundComplete, advanceCsRound } from "@/lib/mahjongCs";
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import { isManualCs } from "@/lib/mahjongCsEntry";
-import { cutsFor, evaluateScoreMatch, podiumOf, present } from "@/lib/gameCsMatch";
+import { asAbsent, cutsFor, evaluateScoreMatch, podiumOf, present, withPoints } from "@/lib/gameCsMatch";
 import { settleWinner, winnerPodium } from "@/lib/gameCsWinnerMatch";
 import { writeAuditLog } from "@/lib/auditLog";
 import type { GameCsRules } from "@/lib/gameCsRules";
@@ -28,6 +28,8 @@ type Ctx = { params: Promise<{ csEventId: string }> };
  *  { action: "editMatch", matchId, winnerId }（勝った人を申告する種目＝ビリヤード。食い違い・相手待ちの卓も確定できる）
  *      … 指定試合の結果を管理者が上書き確定。新方式は後続ラウンドを保持して札の席を再充填
  *        （次の卓が申告済みなら409）。旧方式は以降のラウンドを破棄して整合を取り直す。
+ *      … 結果を入れた人の欠席は外れる。editMatch に absentUserIds: [lineUserId] を付けると、その人たちは値なし・欠席のまま確定する
+ *        （results には欠席でない人だけ入れる。麻雀は合計を見ない。ビリヤードは欠席でない方が勝者で winnerId は要らない）。新方式だけ。
  */
 export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules: GameCsRules): Promise<NextResponse> {
   const admin = await checkAdminAuth(req);
@@ -71,7 +73,13 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
       const matchId: unknown = body?.matchId;
       const winner = rules.report === "winner";
       const winnerId: unknown = body?.winnerId;
-      if (winner && (typeof winnerId !== "string" || !winnerId)) {
+      const absentIn: unknown = body?.absentUserIds ?? [];
+      if (!Array.isArray(absentIn) || !absentIn.every((id) => typeof id === "string")) {
+        return NextResponse.json({ error: "absentUserIds が不正です" }, { status: 400 });
+      }
+      const absentIds = new Set<string>(absentIn);
+      const NOT_IN_MATCH = { status: 400 as const, error: "欠席にする人が同じ卓にいません" };
+      if (winner && absentIds.size === 0 && (typeof winnerId !== "string" || !winnerId)) {
         return NextResponse.json({ error: "勝った人を選んでください" }, { status: 400 });
       }
       // 勝者を選ぶ種目は results を使わない
@@ -108,19 +116,32 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
           const match = round.matches.find((m) => m.matchId === matchId)!;
           // 札の席がまだ埋まっていない（席数は卓ごとに違うので 4 と比べない）
           if (match.players.length < (match.seats ?? []).length) return { status: 409 as const, error: "この卓はまだ全員そろっていません" };
+          if ([...absentIds].some((id) => !match.players.some((p) => p.lineUserId === id))) return NOT_IN_MATCH;
+          // 管理者の入力を正とする: 結果を入れた人の欠席は外し、absentUserIds の人は値なし・欠席のまま
+          const marked = match.players.map((p) => (absentIds.has(p.lineUserId) ? asAbsent(p, "admin") : present(p)));
           if (winner) {
-            if (!match.players.some((p) => p.lineUserId === winnerId)) {
-              return { status: 400 as const, error: "勝った人は同じ卓の2人から選んでください" };
+            const here = marked.filter((p) => !p.absent);
+            if (here.length === 0) {
+              // 両者欠席: 席順で順位を付ける（勝ち上がりの自動確定と同じ）
+              match.players = marked.map((p, i) => ({ ...p, rank: i + 1 }));
+            } else {
+              // 片方が欠席なら欠席でない方が勝者（勝者は選ばなくてよい）
+              const id = here.length === 1 ? here[0].lineUserId : winnerId;
+              if (here.length === 1 && typeof winnerId === "string" && winnerId && winnerId !== id) {
+                return { status: 400 as const, error: "欠席の人を勝者にはできません" };
+              }
+              if (!here.some((p) => p.lineUserId === id)) {
+                return { status: 400 as const, error: "勝った人は同じ卓の2人から選んでください" };
+              }
+              match.players = settleWinner(marked, id as string);
             }
-            // 管理者が結果を入れた卓は欠席の印を外す（管理者の入力を正とする）
-            match.players = settleWinner(match.players.map(present), winnerId as string);
             // 管理者の確定を正とし、食い違っていた申告は残さない
             delete match.claims;
           } else {
-            if (match.players.some((p) => !byId.has(p.lineUserId))) return { status: 400 as const, error: "同卓者全員分の結果を入力してください" };
+            if (marked.some((p) => !p.absent && !byId.has(p.lineUserId))) return { status: 400 as const, error: "同卓者全員分の結果を入力してください" };
             const ev = evaluateScoreMatch(
               // 管理者の入力を正とし、省略した tiebreakPoints は前回の申告を残さず消す
-              match.players.map((p) => ({ ...present(p), points: byId.get(p.lineUserId)!.points, tiebreakPoints: byId.get(p.lineUserId)!.tiebreakPoints })),
+              marked.map((p) => (p.absent ? p : { ...p, points: byId.get(p.lineUserId)!.points, tiebreakPoints: byId.get(p.lineUserId)!.tiebreakPoints })),
               cutsFor(ri === rounds.length - 1, match.advanceCount ?? round.advanceCount));
             if (ev.status !== "completed") {
               return { status: 400 as const, error: `通過の境目が同点です。${rules.tiebreakLabel}の結果も入力してください` };
@@ -190,15 +211,29 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
         if (isManualCs(event) && match.players.length < 4) {
           return { status: 409 as const, error: "この卓はまだ全員そろっていません" };
         }
-        if (match.players.some((p) => !byId.has(p.lineUserId))) {
+        if (absentIds.size > 0 && !isManualCs(event)) return { status: 409 as const, error: "旧形式のCSでは欠席を指定できません" };
+        if ([...absentIds].some((id) => !match.players.some((p) => p.lineUserId === id))) return NOT_IN_MATCH;
+        if (match.players.some((p) => !absentIds.has(p.lineUserId) && !byId.has(p.lineUserId))) {
           return { status: 400 as const, error: "同卓者全員分の結果を入力してください" };
         }
-        match.players = match.players.map((p) => {
-          const r = byId.get(p.lineUserId)!;
-          return { ...present(p), points: r.points, rank: r.rank };
-        });
-        const v = validateCsMatch(match.players);
-        if (!v.ok) return { status: 400 as const, error: v.error };
+        if (absentIds.size > 0) {
+          // 欠席のまま確定: 合計は見ない。出席者は 1位から順に、持ち点の高い人が上。欠席者は持ち点なしでその後ろ（席順）
+          const here = match.players.filter((p) => !absentIds.has(p.lineUserId))
+            .map((p) => ({ ...withPoints(p, byId.get(p.lineUserId)!.points), rank: byId.get(p.lineUserId)!.rank }))
+            .sort((a, b) => a.rank - b.rank);
+          if (here.some((p, i) => p.rank !== i + 1 || (i > 0 && (p.points as number) > (here[i - 1].points as number)))) {
+            return { status: 400 as const, error: "欠席でない人の順位は1位から順に付け、持ち点の高い人を上にしてください" };
+          }
+          match.players = [...here, ...match.players.filter((p) => absentIds.has(p.lineUserId))
+            .map((p, i) => ({ ...asAbsent(p, "admin"), rank: here.length + i + 1 }))];
+        } else {
+          match.players = match.players.map((p) => {
+            const r = byId.get(p.lineUserId)!;
+            return { ...present(p), points: r.points, rank: r.rank };
+          });
+          const v = validateCsMatch(match.players);
+          if (!v.ok) return { status: 400 as const, error: v.error };
+        }
         match.status = "completed";
 
         if (isManualCs(event)) {

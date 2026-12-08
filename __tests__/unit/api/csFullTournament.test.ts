@@ -15,6 +15,7 @@ import { PATCH as POKER } from "@/app/api/poker/cs/match/route";
 import { PATCH as DARTS } from "@/app/api/darts/cs/match/route";
 import { PATCH as BILLIARDS } from "@/app/api/billiards/cs/match/route";
 import { handleAdminCsPatch } from "@/lib/gameCs/admin";
+import { handleAdminCsFix } from "@/lib/gameCs/fix";
 import { toPublicCs } from "@/lib/gameCs/publicCs";
 import { writeAuditLog } from "@/lib/auditLog";
 import type { MahjongCsEvent } from "@/types";
@@ -779,6 +780,76 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
         expect((await res.json()).error).toBe(REDO_BLOCKED);
         expect(match(db, billiards, "A").status).toBe("completed");
       });
+    });
+  });
+
+  describe("管理者の結果修正（editMatch）と欠席", () => {
+    const fix = (kit: Kit, body: Body) => handleAdminCsFix(
+      { json: async () => ({ action: "editMatch", ...body }) } as unknown as NextRequest, { params: Promise.resolve({ csEventId: "cs1" }) }, kit.rules);
+    const fixOk = async (kit: Kit, body: Body) => {
+      const res = await fix(kit, body);
+      if (res.status !== 200) throw new Error(`結果修正が ${res.status}: ${JSON.stringify(await res.json())}`);
+    };
+
+    test("ポーカー: 管理者が全員の結果を入れたら欠席は外れる。absentUserIds を付ければ値なし・欠席のまま確定できる", async () => {
+      const db = await start(poker);
+      await ok(poker, "p1", "P", { points: 100 });
+      await ok(poker, "p2", "P", { points: 50 });
+      await absentOk(poker, "p1", "P", "p3");
+      await fixOk(poker, { matchId: "P", results: [{ lineUserId: "p1", points: 100 }, { lineUserId: "p2", points: 50 }, { lineUserId: "p3", points: 300 }] });
+      expect(player(db, poker, "P", "p3")).toMatchObject({ points: 300, rank: 1 });
+      expect(player(db, poker, "P", "p3")).not.toHaveProperty("absent");
+      expect(playerIds(db, poker, "F").sort()).toEqual(["p3", "s"]);
+
+      // 欠席のまま確定（誰も申告していない卓でも）。欠席にした人は管理者として残る
+      await fixOk(poker, { matchId: "Q", results: [{ lineUserId: "q1", points: 10 }, { lineUserId: "q2", points: 20 }], absentUserIds: ["q3"] });
+      expect(match(db, poker, "Q").players.map((p) => [p.lineUserId, p.points, p.rank])).toEqual([["q2", 20, 1], ["q1", 10, 2], ["q3", null, 3]]);
+      expect(player(db, poker, "Q", "q3")).toMatchObject({ absent: true, absentBy: "admin" });
+      // 欠席でない人の値が足りない・卓にいない人を欠席に指定
+      expect((await fix(poker, { matchId: "R", results: [{ lineUserId: "r1", points: 10 }], absentUserIds: ["r3"] })).status).toBe(400);
+      expect((await fix(poker, { matchId: "R", results: [{ lineUserId: "r1", points: 10 }, { lineUserId: "r2", points: 5 }], absentUserIds: ["zzz"] })).status).toBe(400);
+      expect(match(db, poker, "R").status).toBe("reporting");
+    });
+
+    test("麻雀: 管理者が全員の結果を入れたら欠席は外れる。absentUserIds を付ければ合計を見ずに欠席のまま確定できる", async () => {
+      const db = await start(mahjong);
+      for (const [i, id] of ["a1", "a2", "a3"].entries()) await ok(mahjong, id, "A", { points: [50000, 30000, 12000][i] });
+      await absentOk(mahjong, "a1", "A", "a4");
+      await fixOk(mahjong, { matchId: "A", results: ["a1", "a2", "a3", "a4"].map((id, i) => ({ lineUserId: id, points: MAHJONG_STD[i], rank: i + 1 })) });
+      expect(player(db, mahjong, "A", "a4")).toMatchObject({ points: 10000, rank: 4 });
+      expect(player(db, mahjong, "A", "a4")).not.toHaveProperty("absent");
+
+      // 欠席のまま確定: 出席の3人だけ入れる（合計は10万点でなくてよい）。欠席者は持ち点なしの最下位
+      const three = (ranks: number[]) => ["b1", "b2", "b3"].map((id, i) => ({ lineUserId: id, points: [50000, 30000, 12000][i], rank: ranks[i] }));
+      // 持ち点と食い違う着順・着順の抜けは通さない
+      expect((await fix(mahjong, { matchId: "B", results: three([2, 1, 3]), absentUserIds: ["b4"] })).status).toBe(400);
+      expect((await fix(mahjong, { matchId: "B", results: three([1, 2, 4]), absentUserIds: ["b4"] })).status).toBe(400);
+      await fixOk(mahjong, { matchId: "B", results: three([1, 2, 3]), absentUserIds: ["b4"] });
+      expect(match(db, mahjong, "B").players.map((p) => [p.lineUserId, p.points, p.rank])).toEqual(
+        [["b1", 50000, 1], ["b2", 30000, 2], ["b3", 12000, 3], ["b4", null, 4]]);
+      expect(player(db, mahjong, "B", "b4")).toMatchObject({ absent: true, absentBy: "admin" });
+      expect(playerIds(db, mahjong, "F").sort()).toEqual(["a1", "a2", "b1", "b2"]);
+    });
+
+    test("ビリヤード: 管理者が勝者を選んだら欠席は外れる。absentUserIds を付ければ欠席でない方の勝ちで、両者欠席でも確定できる", async () => {
+      const db = await start(billiards);
+      await absentOk(billiards, "a2", "A", "a1");
+      await fixOk(billiards, { matchId: "A", winnerId: "a1" });
+      expect(match(db, billiards, "A").players.map((p) => [p.lineUserId, p.rank, (p as AbsentPlayer).absent])).toEqual([["a1", 1, undefined], ["a2", 2, undefined]]);
+      expect(playerIds(db, billiards, "S1")).toEqual(["a1"]);
+
+      // 欠席でない方が勝者（勝者は選ばなくてよい）。欠席の人を勝者には選べない
+      expect((await fix(billiards, { matchId: "B", winnerId: "b1", absentUserIds: ["b1"] })).status).toBe(400);
+      await fixOk(billiards, { matchId: "B", absentUserIds: ["b1"] });
+      expect(match(db, billiards, "B").players.map((p) => [p.lineUserId, p.rank])).toEqual([["b1", 2], ["b2", 1]]);
+      expect(player(db, billiards, "B", "b1")).toMatchObject({ absent: true, absentBy: "admin" });
+      expect(playerIds(db, billiards, "S1")).toEqual(["a1", "b2"]);
+
+      // 両者欠席: 席順で順位を付けて確定し、欠席のまま次の試合へ進む
+      await fixOk(billiards, { matchId: "C", absentUserIds: ["c1", "c2"] });
+      expect(match(db, billiards, "C")).toMatchObject({ status: "completed" });
+      expect(match(db, billiards, "C").players.map((p) => [p.lineUserId, p.rank, (p as AbsentPlayer).absent])).toEqual([["c1", 1, true], ["c2", 2, true]]);
+      expect(player(db, billiards, "S2", "c1")).toMatchObject({ absent: true, absentBy: "carried" });
     });
   });
 
