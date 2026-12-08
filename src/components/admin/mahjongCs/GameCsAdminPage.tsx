@@ -352,8 +352,10 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                       {p.displayName}
                                     </span>
                                     <span className="text-xs text-[#231714]/85">
-                                      {/* 当日、同卓の人が欠席にした（または欠席のまま勝ち上がった）人 */}
-                                      {p.absent && "欠席 "}
+                                      {/* 欠席と、誰が欠席にしたか（同卓の人・前の卓から持ち越し・管理者） */}
+                                      {p.absent && `欠席（${p.absentBy === "carried" ? "前の卓から持ち越し"
+                                        : `${p.absentBy === "admin" || !p.absentBy ? "管理者"
+                                          : selected.entrants.find((e) => e.lineUserId === p.absentBy)?.displayName ?? "同卓の人"}が指定`}） `}
                                       {byWinner
                                         ? (() => {
                                             // 旧形式は結果が won にある（rank はリーグのシード順位）
@@ -456,8 +458,13 @@ function MatchResultModal({
       points: p.points != null ? String(p.points) : "",
       rank: p.rank != null ? String(p.rank) : "",
       tiebreak: p.tiebreakPoints?.[0] != null ? String(p.tiebreakPoints[0]) : "",
+      // 欠席のまま確定する人（値は入れない）。チェックを外して値を入れれば欠席は外れる
+      absent: p.absent === true,
     })),
   );
+  const absentIds = rows.filter((r) => r.absent).map((r) => r.lineUserId);
+  // 欠席でない人だけ値を入れる
+  const here = rows.filter((r) => !r.absent);
   const wasCompleted = match.status === "completed";
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -472,23 +479,23 @@ function MatchResultModal({
   async function save() {
     setError(null);
     if (winner) {
-      if (!winnerId) return;
+      if (!winnerId && absentIds.length === 0) return;
     } else if (scored) {
-      if (rows.some((r) => r.points === "" || !validScore(r.points))) {
+      if (here.some((r) => r.points === "" || !validScore(r.points))) {
         setError(`${rules.scoreLabel}は0〜1,000,000の整数で全員分入力してください`);
         return;
       }
-      if (rows.some((r) => r.tiebreak !== "" && !validScore(r.tiebreak))) {
+      if (here.some((r) => r.tiebreak !== "" && !validScore(r.tiebreak))) {
         setError(`${rules.tiebreakLabel}は0〜1,000,000の整数で入力してください`);
         return;
       }
     } else {
-      if (rows.some((r) => r.points === "" || r.rank === "")) {
+      if (here.some((r) => r.points === "" || r.rank === "")) {
         setError("全員の点数と順位を入力してください");
         return;
       }
       if (
-        rows.some(
+        here.some(
           (r) =>
             !Number.isInteger(Number(r.points)) ||
             Number(r.points) % 100 !== 0 ||
@@ -498,7 +505,8 @@ function MatchResultModal({
         setError("点数は−200,000〜200,000の範囲で100点単位の整数を入力してください");
         return;
       }
-      if (is4 && total !== 100000) {
+      // 欠席の人がいる卓は合計を見ない
+      if (is4 && absentIds.length === 0 && total !== 100000) {
         setError(`合計が ${total.toLocaleString()} 点です（100,000点になる必要があります）`);
         return;
       }
@@ -509,10 +517,15 @@ function MatchResultModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify(winner ? { action: "editMatch", matchId: match.matchId, winnerId } : {
+        body: JSON.stringify(winner ? {
+          action: "editMatch", matchId: match.matchId,
+          // 片方が欠席なら欠席でない方が勝者（サーバーが決める）
+          ...(absentIds.length > 0 ? { absentUserIds: absentIds } : { winnerId }),
+        } : {
           action: "editMatch",
           matchId: match.matchId,
-          results: rows.map((r) =>
+          ...(absentIds.length > 0 ? { absentUserIds: absentIds } : {}),
+          results: here.map((r) =>
             scored
               ? {
                   lineUserId: r.lineUserId,
@@ -540,6 +553,18 @@ function MatchResultModal({
     }
   }
 
+  /** 人ごとの「欠席」チェック（欠席のまま確定する。値は入れない） */
+  const absentBox = (i: number) => (
+    <label className="flex shrink-0 items-center gap-1 text-xs text-[#231714]/85">
+      <input
+        type="checkbox"
+        aria-label={`${rows[i].displayName}を欠席にする`}
+        checked={rows[i].absent}
+        onChange={(e) => setRow(i, { absent: e.target.checked })}
+      />
+      欠席
+    </label>
+  );
   const setRow = (i: number, patch: Partial<(typeof rows)[number]>) =>
     setRows((prev) => prev.map((p, j) => (j === i ? { ...p, ...patch } : p)));
 
@@ -594,12 +619,19 @@ function MatchResultModal({
                     type="radio"
                     name="cs-winner"
                     aria-label={`${p.displayName} の勝ち`}
-                    checked={winnerId === p.lineUserId}
+                    checked={absentIds.length === 0 && winnerId === p.lineUserId}
+                    disabled={absentIds.length > 0}
                     onChange={() => setWinnerId(p.lineUserId)}
                   />
-                  {p.displayName} の勝ち
+                  <span className="flex-1">{p.displayName} の勝ち</span>
+                  {absentBox(rows.findIndex((r) => r.lineUserId === p.lineUserId))}
                 </label>
               ))}
+              {absentIds.length > 0 && (
+                <p className="text-xs text-[#231714]/85">
+                  {absentIds.length === 1 ? "欠席でない人の勝ちで確定します" : "2人とも欠席で確定します"}
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -612,6 +644,7 @@ function MatchResultModal({
               <span className="flex-1 text-sm font-medium text-[#231714] truncate">
                 {r.displayName}
               </span>
+              {absentBox(i)}
               {scored ? (
                 <>
                   <input
@@ -620,7 +653,8 @@ function MatchResultModal({
                     min={0}
                     max={1000000}
                     aria-label={`${r.displayName}の${rules.scoreLabel}`}
-                    value={r.points}
+                    disabled={r.absent}
+                    value={r.absent ? "" : r.points}
                     onChange={(e) => setRow(i, { points: e.target.value })}
                     placeholder={rules.scoreLabel}
                     className="w-28 px-3 py-2 text-sm border border-[#231714]/10 rounded-lg text-right"
@@ -632,7 +666,8 @@ function MatchResultModal({
                       min={0}
                       max={1000000}
                       aria-label={`${r.displayName}の${rules.tiebreakLabel}`}
-                      value={r.tiebreak}
+                      disabled={r.absent}
+                      value={r.absent ? "" : r.tiebreak}
                       onChange={(e) => setRow(i, { tiebreak: e.target.value })}
                       placeholder={rules.tiebreakLabel}
                       className="w-28 px-3 py-2 text-sm border border-[#231714]/10 rounded-lg text-right"
@@ -642,7 +677,8 @@ function MatchResultModal({
               ) : (
                 <>
                   <select
-                    value={r.rank}
+                    disabled={r.absent}
+                    value={r.absent ? "" : r.rank}
                     onChange={(e) => setRow(i, { rank: e.target.value })}
                     className="w-20 px-2 py-2 text-sm border border-[#231714]/10 rounded-lg bg-white"
                   >
@@ -661,7 +697,8 @@ function MatchResultModal({
                     step={100}
                     min={-200000}
                     max={200000}
-                    value={r.points}
+                    disabled={r.absent}
+                    value={r.absent ? "" : r.points}
                     onChange={(e) => setRow(i, { points: e.target.value })}
                     placeholder="点数"
                     className="w-28 px-3 py-2 text-sm border border-[#231714]/10 rounded-lg text-right"
@@ -671,7 +708,7 @@ function MatchResultModal({
             </div>
           ))}
         </div>}
-        {!scored && !winner && is4 && (
+        {!scored && !winner && is4 && absentIds.length === 0 && (
           <div
             className={`mt-3 text-right text-xs font-medium ${total === 100000 ? "text-[#231714]/85" : "text-red-500"}`}
           >
@@ -696,7 +733,7 @@ function MatchResultModal({
           </button>
           <button
             onClick={save}
-            disabled={saving || (winner && !winnerId)}
+            disabled={saving || (winner && !winnerId && absentIds.length === 0)}
             className={
               "flex-1 py-2.5 text-sm font-bold text-[#231714] bg-[#B0E401] " +
               "rounded-xl hover:opacity-90 disabled:opacity-50"
