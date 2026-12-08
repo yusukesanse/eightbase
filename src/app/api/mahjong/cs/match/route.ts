@@ -8,7 +8,7 @@ import { isManualCs } from "@/lib/mahjongCsEntry";
 import {
   absentTargetId, evaluateMahjongMatch, mahjongTotalMessage, markAbsent, present, rejoin, reportedIn, sameTieGroup, tieRankOptions, withPoints, withTiebreak,
 } from "@/lib/gameCsMatch";
-import { applyRedo, isRedoAction, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
+import { applyRedo, isRedoAction, withRedoValue, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
 import { MAHJONG_CS_RULES } from "@/lib/gameCsRules";
 import { MAHJONG_TABLE_TOTAL, type MahjongCsEvent, type MahjongCsMatch } from "@/types";
 
@@ -165,7 +165,8 @@ export async function PATCH(req: NextRequest) {
         if (body?.points !== undefined && (!Number.isInteger(points) || points % 100 !== 0 || points < -200000 || points > 200000)) {
           return { status: 400 as const, error: "点数は100点単位の整数で入力してください" };
         }
-        const out = applyRedo(event, rounds, match, userId, redo, body?.points !== undefined ? { points } : {}, body?.requestedAt, now);
+        const out = applyRedo(event, rounds, match, userId, redo, body?.points !== undefined ? { points } : {}, body?.requestedAt, now,
+          { rules: MAHJONG_CS_RULES, isFinal: roundIdx === rounds.length - 1, advance: match.advanceCount ?? round.advanceCount });
         if (out.status !== 200) return out;
         redoRequest = out.request;
         if (!out.approved) {
@@ -175,10 +176,7 @@ export async function PATCH(req: NextRequest) {
             matchStatus: match.status, eventStatus: event.status };
         }
         // 承認: 申請者の欠席を外して持ち点を入れる。持ち点のある人（着順を選ばずに欠席にされた）は持ち点をそのままに着順選びへ戻す
-        const who = out.request.lineUserId;
-        match.players = out.request.points !== undefined
-          ? rejoin(match.players, who, out.request.points)
-          : match.players.map((p) => (p.lineUserId === who ? present(p) : p));
+        match.players = withRedoValue(match.players, out.request);
       } else if (auto) {
         // DEV-ONLY: デモの全ダミー卓を自動確定（並び順に順位・標準点）。
         if (!isDemo) return { status: 403 as const, error: "この操作はデモCSでのみ利用できます" };

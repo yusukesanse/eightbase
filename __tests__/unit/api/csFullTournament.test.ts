@@ -694,6 +694,9 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
     // 低い順に入れておき、欠席にされた本人が一番高い値で戻ると通過者が入れ替わる
     const low = (kit: Kit, i: number): Body => (kit === mahjong ? { points: [10000, 20000, 30000][i] } : { points: (i + 1) * 100 });
     const top = (kit: Kit): Body => (kit === mahjong ? { points: 40000 } : { points: 999 });
+    // 欠席にされた本人が top で戻ると通過から外れる人（承認できるのはこの人だけ）と、外れない人
+    const loser = (kit: Kit) => (kit === mahjong ? kit.first.players[1] : kit.first.players[0]);
+    const keeper = (kit: Kit) => (kit === mahjong ? kit.first.players[2] : kit.first.players[1]);
     const settleWithAbsent = async (kit: Kit) => {
       const db = await start(kit);
       const { matchId, players } = kit.first;
@@ -731,12 +734,13 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       // 申請中は、申請できる印を出さない（卓に1件）
       expect(canRedo(db, kit, last, matchId)).toBe(false);
 
-      // 承認できるのは欠席でなかった同卓者だけ（本人・卓の外の人は不可）
+      // 承認できるのは、この申請で通過から外れる人だけ（本人・卓の外の人・外れない同卓者は不可）
       const at = requestedAt(db, kit, matchId);
       expect((await redo(kit, last, matchId, "redoApprove", { requestedAt: at })).status).toBe(403);
       expect((await redo(kit, kit.tables[1].playerIds[0], matchId, "redoApprove", { requestedAt: at })).status).toBe(403);
+      expect((await redo(kit, keeper(kit), matchId, "redoApprove", { requestedAt: at })).status).toBe(403);
       expect(match(db, kit, matchId).status).toBe("completed");
-      await redoOk(kit, players[1], matchId, "redoApprove", { requestedAt: at });
+      await redoOk(kit, loser(kit), matchId, "redoApprove", { requestedAt: at });
       expect(match(db, kit, matchId).status).toBe("completed");
       expect(match(db, kit, matchId)).not.toHaveProperty("redoRequest");
       expect(player(db, kit, matchId, last)).toMatchObject({ rank: 1 });
@@ -744,8 +748,8 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       expect(playerIds(db, kit, "F")).toContain(last);
       expect(playerIds(db, kit, "F")).toHaveLength(before.length);
       expect(writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
-        eventType: "cs.absentRedoApproved", actor: players[1], target: { lineUserId: last },
-        meta: { game: kit.rules.game, csEventId: "cs1", matchId, requestedBy: last, points: top(kit).points },
+        eventType: "cs.absentRedoApproved", actor: loser(kit), target: { lineUserId: last },
+        meta: { game: kit.rules.game, csEventId: "cs1", matchId, requestedBy: last, points: top(kit).points, approvedBy: [loser(kit)] },
       }));
       expect(canRedo(db, kit, last, matchId)).toBe(false);
     });
@@ -775,12 +779,12 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       expect(writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
         eventType: "cs.absentRedoRejected", actor: "x1", target: { lineUserId: "x2" }, meta: expect.objectContaining({ points: 999 }) }));
       // 却下されたらまた申請できる。本人は取り下げられる（他人は取り下げられない）
-      await redoOk(poker2, "x3", "X", "redoRequest", { points: 70 });
+      await redoOk(poker2, "x2", "X", "redoRequest", { points: 70 });
       expect((await redo(poker2, "x1", "X", "redoWithdraw")).status).toBe(403);
-      await redoOk(poker2, "x3", "X", "redoWithdraw");
+      await redoOk(poker2, "x2", "X", "redoWithdraw");
       expect(snapshot(db, poker2)).toBe(frozen);
       expect(writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
-        eventType: "cs.absentRedoRequested", actor: "x3", meta: expect.objectContaining({ withdrawn: true }) }));
+        eventType: "cs.absentRedoRequested", actor: "x2", meta: expect.objectContaining({ withdrawn: true }) }));
     });
 
     test.each([mahjong, poker2, darts])("$name: 欠席でない人は確定済みの卓を直せない。申請もできない", async (kit) => {
@@ -795,7 +799,7 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
     });
 
     test.each([mahjong, poker2, darts])("$name: 次の卓に申告が入っていたら申請は 409。申請のあとに入ったら承認が 409 で、何も変えない", async (kit) => {
-      const { db, matchId, players, last } = await settleWithAbsent(kit);
+      const { db, matchId, last } = await settleWithAbsent(kit);
       const other = kit.tables[1];
       await reportAll(kit, other.id, other.playerIds, (i) => (kit === mahjong ? { points: MAHJONG_STD[i] } : { points: (4 - i) * 100 }));
       await redoOk(kit, last, matchId, "redoRequest", top(kit));
@@ -804,9 +808,9 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       await ok(kit, inFinal, "F", kit === mahjong ? { points: 25000 } : { points: 1 });
       expect(canRedo(db, kit, last, matchId)).toBe(false);
       // 承認できなくなった申請は、同卓の人の画面にも出さない
-      expect(pubMatch(db, kit, players[0], matchId)).not.toHaveProperty("redoRequest");
+      expect(pubMatch(db, kit, loser(kit), matchId)).not.toHaveProperty("redoRequest");
       const before = JSON.stringify(ev(db, kit));
-      const approve = await redo(kit, players[0], matchId, "redoApprove", { requestedAt: at });
+      const approve = await redo(kit, loser(kit), matchId, "redoApprove", { requestedAt: at });
       expect(approve.status).toBe(409);
       expect((await approve.json()).error).toBe(REDO_BLOCKED);
       expect(JSON.stringify(ev(db, kit))).toBe(before);
@@ -822,7 +826,7 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       await ok(poker, "p2", "P", { points: 50 });
       await absentOk(poker, "p1", "P", "p3");
       expect(playerIds(db, poker, "F").sort()).toEqual(["p1", "s"]);
-      expect((await redoBy(db, poker, "p3", "P", { points: 100 }, "p2")).status).toBe("tiebreak");
+      expect((await redoBy(db, poker, "p3", "P", { points: 100 }, "p1")).status).toBe("tiebreak");
       expect(playerIds(db, poker, "F")).toEqual(["s"]);
       expect(JSON.stringify(match(db, poker, "F"))).not.toContain("p1");
       await ok(poker, "p1", "P", { points: 1, tiebreakRound: 1 });
@@ -844,7 +848,8 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       expect(match(db, poker, "P")).toMatchObject({ redoRequest: { lineUserId: "p3" } });
       expect((match(db, poker, "P") as unknown as { redoRequest: object }).redoRequest).not.toHaveProperty("points");
       await redoOk(poker, "p3", "P", "redoWithdraw");
-      expect((await redoBy(db, poker, "p3", "P", {}, "p1")).status).toBe("tiebreak");
+      // 追加ハンドのやり直しで通過を失いうるのは p2 だけ
+      expect((await redoBy(db, poker, "p3", "P", {}, "p2")).status).toBe("tiebreak");
       expect(player(db, poker, "P", "p3")).toMatchObject({ points: 100 });
       expect(playerIds(db, poker, "F")).toEqual(["s"]);
       await ok(poker, "p3", "P", { points: 10, tiebreakRound: 1 });
@@ -890,8 +895,12 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       expect(ev(db, darts)).toMatchObject(done);
       jest.setSystemTime(new Date(LAST_MINUTE_JST));
 
-      // 持ち越しで欠席だった x2 が、優勝者と同点で戻る → 追加スロー待ち＝大会は進行中に戻る
+      // 持ち越しで欠席だった x2 が、優勝者と同点で戻る。順位が下がりうる y1・x1 の両方の承認が要る（1人目では大会は動かない）
       expect(await redoOk(darts, "y1", "F", "redoApprove", { requestedAt: requestedAt(db, darts, "F") }))
+        .toMatchObject({ status: "completed", eventStatus: "finished" });
+      expect(ev(db, darts)).toMatchObject(done);
+      // そろったら追加スロー待ち＝大会は進行中に戻る
+      expect(await redoOk(darts, "x1", "F", "redoApprove", { requestedAt: requestedAt(db, darts, "F") }))
         .toMatchObject({ status: "tiebreak", eventStatus: "running" });
       expect(ev(db, darts)).toMatchObject({ status: "running", championId: null, podium: null });
       await ok(darts, "x2", "F", { points: 9, tiebreakRound: 1 });
@@ -907,7 +916,7 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       await redoOk(poker2, "x2", "X", "redoRequest", { points: 50 });
       const at = requestedAt(db, poker2, "X");
       expect(pubMatch(db, poker2, "x2", "X").redoRequest).toEqual({ mine: true, displayName: "x2", requestedAt: at, points: 50 });
-      expect(pubMatch(db, poker2, "x1", "X").redoRequest).toEqual({ mine: false, displayName: "x2", requestedAt: at, points: 50 });
+      expect(pubMatch(db, poker2, "x1", "X").redoRequest).toEqual({ mine: false, approved: false, displayName: "x2", requestedAt: at, points: 50 });
       // 欠席の同卓者・卓の外の人には出さない
       expect(pubMatch(db, poker2, "x3", "X")).not.toHaveProperty("redoRequest");
       expect(pubMatch(db, poker2, "y1", "X")).not.toHaveProperty("redoRequest");
@@ -1047,7 +1056,7 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       // 申請 → 同卓の人の承認で x2・x3 の追加スローになる。戻った x3 は x2 を欠席にできず、同点の組の外の x1 も押せない
       await redoOk(darts, "x3", "X", "redoRequest", { points: 100 });
       expect(snapshot(db, darts).replace(/,"redoRequest":\{[^}]*\}/, "")).toBe(before);
-      await redoOk(darts, "x1", "X", "redoApprove", { requestedAt: requestedAt(db, darts, "X") });
+      await redoOk(darts, "x2", "X", "redoApprove", { requestedAt: requestedAt(db, darts, "X") });
       expect(match(db, darts, "X").status).toBe("tiebreak");
       await ok(darts, "x3", "X", { points: 9, tiebreakRound: 1 });
       expect((await absent(darts, "x3", "X", "x2")).status).toBe(409);
@@ -1055,6 +1064,131 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       expect(match(db, darts, "X").status).toBe("tiebreak");
       await ok(darts, "x2", "X", { points: 10, tiebreakRound: 1 });
       expect(playerIds(db, darts, "F").sort()).toEqual(["x1", "x2"]);
+    });
+
+    test("3回目 Important-1 麻雀: 承認で戻っても、決着済みの同点（選んだ着順）は開き直されない。承認した人はその卓でほかの人を欠席にできない", async () => {
+      const db = await start(mahjong);
+      for (const [i, id] of ["a1", "a2", "a3"].entries()) await ok(mahjong, id, "A", { points: [40000, 30000, 30000][i] });
+      await absentOk(mahjong, "a1", "A", "a4");
+      await ok(mahjong, "a2", "A", { tieRank: 2, tiebreakRound: 1 });
+      await ok(mahjong, "a3", "A", { tieRank: 3, tiebreakRound: 1 });
+      expect(playerIds(db, mahjong, "F").sort()).toEqual(["a1", "a2"]);
+      // a4 が 0 点で戻る（順位は変わらない）→ a3 が承認しても a2・a3 の着順は残り、卓は確定のまま
+      await redoOk(mahjong, "a4", "A", "redoRequest", { points: 0 });
+      expect(await redoOk(mahjong, "a3", "A", "redoApprove", { requestedAt: requestedAt(db, mahjong, "A") })).toMatchObject({ matchStatus: "completed" });
+      expect(match(db, mahjong, "A").players.map((p) => [p.lineUserId, p.rank])).toEqual([["a1", 1], ["a2", 2], ["a3", 3], ["a4", 4]]);
+      expect(player(db, mahjong, "A", "a4")).not.toHaveProperty("absent");
+      expect(playerIds(db, mahjong, "F").sort()).toEqual(["a1", "a2"]);
+      expect((await absent(mahjong, "a3", "A", "a2")).status).toBeGreaterThanOrEqual(400);
+    });
+
+    test("3回目 Important-1(b) ポーカー: 承認で追加ハンドに戻った卓で、承認した人も戻った人も相手を欠席にできない", async () => {
+      const db = await start(poker);
+      await ok(poker, "p1", "P", { points: 100 });
+      await ok(poker, "p2", "P", { points: 50 });
+      await absentOk(poker, "p1", "P", "p3");
+      await redoOk(poker, "p3", "P", "redoRequest", { points: 100 });
+      await redoOk(poker, "p1", "P", "redoApprove", { requestedAt: requestedAt(db, poker, "P") });
+      expect(match(db, poker, "P").status).toBe("tiebreak");
+      await ok(poker, "p1", "P", { points: 9, tiebreakRound: 1 });
+      expect((await absent(poker, "p1", "P", "p3")).status).toBe(409);
+      await ok(poker, "p3", "P", { points: 1, tiebreakRound: 1 });
+      expect(playerIds(db, poker, "F").sort()).toEqual(["p1", "s"]);
+    });
+
+    test("3回目 Important-2 麻雀: 申請の持ち点は、ほかの3人との合計が10万点のときだけ受け付ける（ほかにも欠席者がいる卓は合計を見ない）", async () => {
+      const db = await start(mahjong);
+      for (const [i, id] of ["a1", "a2", "a3"].entries()) await ok(mahjong, id, "A", { points: [50000, 30000, 15000][i] });
+      await absentOk(mahjong, "a1", "A", "a4");
+      const bad = await redo(mahjong, "a4", "A", "redoRequest", { points: 40000 });
+      expect(bad.status).toBe(409);
+      expect((await bad.json()).error).toBe("ほかの3人の持ち点と合わせて10万点になりません。持ち点を確かめてください");
+      expect(match(db, mahjong, "A")).not.toHaveProperty("redoRequest");
+      await redoOk(mahjong, "a4", "A", "redoRequest", { points: 5000 });
+      // 欠席者が2人いる卓: 合計は確かめられないので見ない
+      for (const [i, id] of ["b1", "b2"].entries()) await ok(mahjong, id, "B", { points: [50000, 30000][i] });
+      await absentOk(mahjong, "b1", "B", "b3");
+      await absentOk(mahjong, "b1", "B", "b4");
+      await redoOk(mahjong, "b4", "B", "redoRequest", { points: 1000 });
+    });
+
+    describe("ユーザー決定: 結果で外れる人がいれば、その人たちだけが承認できる", () => {
+      const settled = async () => {
+        const db = await start(darts);
+        await ok(darts, "x1", "X", { points: 300 });
+        await ok(darts, "x2", "X", { points: 100 });
+        await absentOk(darts, "x1", "X", "x3");
+        return db;
+      };
+
+      test("通過から外れる人がいれば、その人だけが承認・却下できる。外れない人には申請を見せない", async () => {
+        const db = await settled();
+        await redoOk(darts, "x3", "X", "redoRequest", { points: 200 });
+        const at = requestedAt(db, darts, "X");
+        expect((await redo(darts, "x1", "X", "redoApprove", { requestedAt: at })).status).toBe(403);
+        expect((await redo(darts, "x1", "X", "redoReject", { requestedAt: at })).status).toBe(403);
+        expect(pubMatch(db, darts, "x1", "X")).not.toHaveProperty("redoRequest");
+        expect(pubMatch(db, darts, "x2", "X").redoRequest).toMatchObject({ mine: false, displayName: "x3", points: 200 });
+        await redoOk(darts, "x2", "X", "redoApprove", { requestedAt: at });
+        expect(playerIds(db, darts, "F").sort()).toEqual(["x1", "x3"]);
+      });
+
+      test("通過の境目で同点になる人も「外れうる人」として承認が要る", async () => {
+        const db = await settled();
+        await redoOk(darts, "x3", "X", "redoRequest", { points: 100 });
+        const at = requestedAt(db, darts, "X");
+        expect((await redo(darts, "x1", "X", "redoApprove", { requestedAt: at })).status).toBe(403);
+        await redoOk(darts, "x2", "X", "redoApprove", { requestedAt: at });
+        expect(match(db, darts, "X").status).toBe("tiebreak");
+      });
+
+      test("外れる人がいなければ、欠席でない同卓者の誰でも承認できる", async () => {
+        const db = await settled();
+        await redoOk(darts, "x3", "X", "redoRequest", { points: 50 });
+        expect(pubMatch(db, darts, "x1", "X")).toHaveProperty("redoRequest");
+        expect(pubMatch(db, darts, "x2", "X")).toHaveProperty("redoRequest");
+        await redoOk(darts, "x1", "X", "redoApprove", { requestedAt: requestedAt(db, darts, "X") });
+        expect(match(db, darts, "X").players.map((p) => [p.lineUserId, p.rank])).toEqual([["x1", 1], ["x2", 2], ["x3", 3]]);
+        expect(playerIds(db, darts, "F").sort()).toEqual(["x1", "x2"]);
+      });
+
+      test("外れる人が複数いれば全員の承認が要る（決勝は表彰の順位が下がる人）。1人目の承認では卓は動かない", async () => {
+        const db = await start(darts);
+        await reportAll(darts, "X", ["x1", "x2", "x3"], (i) => ({ points: (3 - i) * 100 }));
+        await ok(darts, "y1", "Y", { points: 100 });
+        await ok(darts, "y2", "Y", { points: 50 });
+        await absentOk(darts, "y1", "Y", "y3");
+        // 決勝: x1=30 / x2=20 / y1=10、y2 は来ない
+        for (const [i, id] of ["x1", "x2", "y1"].entries()) await ok(darts, id, "F", { points: 30 - i * 10 });
+        expect((await absentOk(darts, "x1", "F", "y2")).eventStatus).toBe("finished");
+        const done = { status: "finished", championId: "x1", podium: { gold: "x1", silver: "x2", bronze: "y1" } };
+        expect(ev(db, darts)).toMatchObject(done);
+        // y2 が 25 で戻ると 2位。x2（2→3位）と y1（3→4位）が下がる。x1 は下がらないので承認できない
+        await redoOk(darts, "y2", "F", "redoRequest", { points: 25 });
+        const at = requestedAt(db, darts, "F");
+        expect((await redo(darts, "x1", "F", "redoApprove", { requestedAt: at })).status).toBe(403);
+        expect(await redoOk(darts, "x2", "F", "redoApprove", { requestedAt: at })).toMatchObject({ status: "completed", eventStatus: "finished" });
+        expect(ev(db, darts)).toMatchObject(done);
+        expect(player(db, darts, "F", "y2")).toMatchObject({ absent: true });
+        expect(pubMatch(db, darts, "x2", "F").redoRequest).toMatchObject({ approved: true });
+        expect(pubMatch(db, darts, "y1", "F").redoRequest).toMatchObject({ approved: false });
+        await redoOk(darts, "y1", "F", "redoApprove", { requestedAt: at });
+        expect(ev(db, darts)).toMatchObject({ status: "finished", championId: "x1", podium: { gold: "x1", silver: "y2", bronze: "x2" } });
+      });
+
+      test("外れる人が欠席で承認できないときは、申請を受け付けない", async () => {
+        const db = await start(poker2);
+        await ok(poker2, "x1", "X", { points: 100 });
+        await absentOk(poker2, "x1", "X", "x2");
+        await absentOk(poker2, "x1", "X", "x3");
+        // x2 は欠席のまま通過している。x3 が戻ると x2 が外れるが、x2 は承認できない
+        const res = await redo(poker2, "x3", "X", "redoRequest", { points: 70 });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe("結果が変わる人が欠席のため申請できません。管理者に連絡してください");
+        expect(match(db, poker2, "X")).not.toHaveProperty("redoRequest");
+        // 通過している欠席者 x2 自身の申請は、誰も外れないので受け付ける
+        await redoOk(poker2, "x2", "X", "redoRequest", { points: 50 });
+      });
     });
 
     test("I-2: 管理者が欠席にした人は申請できない（公開DTOにも申請できる印を出さない）", async () => {

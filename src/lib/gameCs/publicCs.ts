@@ -8,7 +8,7 @@ import { getActiveSeason } from "@/lib/mahjong";
 import { ensureCsClosed } from "@/lib/mahjongCsServer";
 import { isManualCs, waitlistPosition } from "@/lib/mahjongCsEntry";
 import { ticketLabel } from "@/lib/mahjongCsBracket";
-import { absenteeRedoBlocked, redoRequestBlocked } from "@/lib/gameCs/absent";
+import { absenteeRedoBlocked, redoApprovers, redoRequestBlocked } from "@/lib/gameCs/absent";
 import { cutsFor, evaluateCsMatch, evaluateMahjongMatch, legacyPoints, present, sameTieGroup, tieRankOptions } from "@/lib/gameCsMatch";
 import { legacyWinRank } from "@/lib/gameCsWinnerMatch";
 import type { GameCsRules } from "@/lib/gameCsRules";
@@ -108,9 +108,11 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
           ? evaluateCsMatch(rules.game, tbPlayers, cutsFor(r.type === "final", m.advanceCount ?? r.advanceCount)) : null;
         const sameGroup = tb ? sameTieGroup(tb) : null;
         // 確定済みの卓の「来ていた」申請。見えるのは申請した本人と、承認できる人（欠席でなかった同卓者）だけ
-        const request = manual && m.status === "completed" && m.redoRequest && meIn
-          && (m.redoRequest.lineUserId === userId || !meIn.absent)
+        // 承認できる人は、申請の値を入れた結果で外れる人（いなければ欠席でなかった同卓者）。申告ルートと同じ判定（redoApprovers）
+        const pending = manual && m.status === "completed" && m.redoRequest && meIn
           && !absenteeRedoBlocked(event, event.rounds, m.matchId) ? m.redoRequest : null;
+        const approvers = pending ? redoApprovers({ rules, isFinal: r.type === "final", advance: m.advanceCount ?? r.advanceCount }, m, pending) : null;
+        const request = pending && (pending.lineUserId === userId || (approvers && "ids" in approvers && approvers.ids.includes(userId))) ? pending : null;
         const nameIn = (id: string | undefined) => m.players.find((p) => p.lineUserId === id)?.displayName ?? "";
         const level = tb?.tiebreakLevel[userId];
         const tiebreakMine = !!level;
@@ -147,6 +149,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
           // 申請の中身。lineUserId は出さない（表示名と値だけ）。requestedAt は承認・却下に付けて送る（差し替えられた申請を承認させない）
           ...(request ? { redoRequest: {
             mine: request.lineUserId === userId, displayName: nameIn(request.lineUserId), requestedAt: request.requestedAt,
+            // 承認する人だけ: 自分はもう承認したか（全員の承認が要る申請で、ほかの人を待っている）
+            ...(request.lineUserId !== userId ? { approved: request.approvedBy?.includes(userId) ?? false } : {}),
             ...(request.points !== undefined ? { points: request.points } : {}),
             ...(request.claim !== undefined ? { winnerName: nameIn(request.claim) } : {}),
           } } : {}),

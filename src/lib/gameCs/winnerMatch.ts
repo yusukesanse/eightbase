@@ -78,7 +78,8 @@ export async function handleWinnerMatchReport(req: NextRequest, rules: GameCsRul
         if (redoAction === "redoRequest" && !match.players.some((p) => p.lineUserId === claim)) {
           return { status: 400 as const, error: "勝った人は同じ卓の2人から選んでください" };
         }
-        const redo = applyRedo(event, rounds, match, userId, redoAction, { claim }, body?.requestedAt, now);
+        const redo = applyRedo(event, rounds, match, userId, redoAction, { claim }, body?.requestedAt, now,
+          { rules, isFinal: false, advance: 1 });
         if (redo.status !== 200) return redo;
         redoRequest = redo.request;
         if (!redo.approved) {

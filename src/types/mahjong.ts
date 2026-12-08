@@ -383,8 +383,12 @@ export interface MahjongCsMatch {
    * 欠席で確定した卓の「来ていた」申請（卓に1件）。同卓の欠席でなかった人が承認するまで、卓・勝ち上がりは動かない。
    * points＝申請の値（点数の種目・麻雀）、claim＝勝ったと申請した人の lineUserId（ビリヤード）。
    */
-  redoRequest?: { lineUserId: string; points?: number; claim?: string; requestedAt: string };
-  /** 欠席から戻った人（確定前の申告・承認）。この卓ではほかの人を欠席にできない */
+  redoRequest?: {
+    lineUserId: string; points?: number; claim?: string; requestedAt: string;
+    /** 結果で外れる人が複数いて全員の承認が要るとき、承認し終えた人 */
+    approvedBy?: string[];
+  };
+  /** 欠席から戻った人（確定前の申告・承認）と、その承認をした人。この卓ではほかの人を欠席にできない */
   returnedIds?: string[];
 }
 

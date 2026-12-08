@@ -175,9 +175,10 @@ describe("追加勝負の途中の欠席・復帰（2026-12-08 追加決定）",
     expect(withPoints(away(p("a", 100, [5])), 200)).toEqual(p("a", 200));
   });
 
-  test("rejoin: 持ち点の無い欠席者が復帰したら、卓の全員の追加勝負の値を捨てる", () => {
+  test("rejoin: 持ち点の無い欠席者が復帰したら、同じ持ち点の組の追加勝負の値だけ捨てる（ほかの組の決着は残す）", () => {
     const out = rejoin([p("a", 100, [5]), p("b", 100, [9]), away(p("c", null))], "c", 100);
     expect(out).toEqual([p("a", 100), p("b", 100), p("c", 100)]);
+    expect(rejoin([p("a", 100, [5]), p("b", 100, [9]), away(p("c", null))], "c", 50)).toEqual([p("a", 100, [5]), p("b", 100, [9]), p("c", 50)]);
   });
 
   describe("markAbsent", () => {

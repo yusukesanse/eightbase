@@ -137,11 +137,12 @@ export function withPoints(p: P, points: number): P {
 }
 
 /**
- * 持ち点の無い欠席者（来なかった人）が遅れて来て持ち点を入れる。同点の顔ぶれが変わりうるので、
- * 卓の全員の追加勝負の値を捨てて最初からやり直す。
+ * 持ち点の無い欠席者（来なかった人）が遅れて来て持ち点を入れる（確定前の申告・承認された申請）。
+ * 顔ぶれが変わるのは「その人と同じ持ち点の組」だけなので、その組の追加勝負の値だけ捨ててやり直す。
+ * ほかの組の値は残す（決着済みの同点を開き直さない。開き直せると、戻る人と組んで着順を取り直せる）。
  */
 export function rejoin(players: P[], lineUserId: string, points: number): P[] {
-  return players.map((x) => (x.lineUserId === lineUserId ? withPoints(x, points) : dropTiebreak(x)));
+  return players.map((x) => (x.lineUserId === lineUserId ? withPoints(x, points) : x.points === points ? dropTiebreak(x) : x));
 }
 
 /**

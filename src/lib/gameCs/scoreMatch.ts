@@ -16,7 +16,7 @@ import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import {
   absentTargetId, cutsFor, evaluateScoreMatch, markAbsent, podiumOf, present, rejoin, reportedIn, sameTieGroup, withPoints, withTiebreak,
 } from "@/lib/gameCsMatch";
-import { applyRedo, isRedoAction, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
+import { applyRedo, isRedoAction, withRedoValue, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent } from "@/types";
 
@@ -74,7 +74,8 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
       const cuts = cutsFor(ri === rounds.length - 1, match.advanceCount ?? round.advanceCount);
 
       if (redoAction) {
-        const redo = applyRedo(event, rounds, match, userId, redoAction, body?.points !== undefined ? { points } : {}, body?.requestedAt, now);
+        const redo = applyRedo(event, rounds, match, userId, redoAction, body?.points !== undefined ? { points } : {}, body?.requestedAt, now,
+          { rules, isFinal: ri === rounds.length - 1, advance: match.advanceCount ?? round.advanceCount });
         if (redo.status !== 200) return redo;
         redoRequest = redo.request;
         if (!redo.approved) {
@@ -83,10 +84,7 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
           return { status: 200 as const, matchStatus: match.status, eventStatus: event.status };
         }
         // 承認: 申請者の欠席を外して値を入れる。持ち点のある人（追加勝負を出さずに欠席にされた）は持ち点をそのままに追加勝負へ戻す
-        const who = redo.request.lineUserId;
-        match.players = redo.request.points !== undefined
-          ? rejoin(match.players, who, redo.request.points)
-          : match.players.map((p) => (p.lineUserId === who ? present(p) : p));
+        match.players = withRedoValue(match.players, redo.request);
       } else if (auto) {
         // DEV-ONLY: デモの全ダミー卓を、並び順に重ならない値で確定する
         if (!(event.demoDummy && !isProduction())) return { status: 403 as const, error: "この操作はデモCSでのみ利用できます" };

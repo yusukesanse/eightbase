@@ -54,7 +54,7 @@ interface PubCsMatch {
   /** 欠席で確定した卓に、欠席にされた本人が「来ていた」と申請できる（次の卓に申告が入るまで）。本人にだけ返る */
   canRedo?: boolean;
   /** 「来ていた」申請。申請した本人（mine）と、承認できる同卓の人にだけ返る。requestedAt は承認・却下に付けて送る */
-  redoRequest?: { mine: boolean; displayName: string; requestedAt: string; points?: number; winnerName?: string };
+  redoRequest?: { mine: boolean; approved?: boolean; displayName: string; requestedAt: string; points?: number; winnerName?: string };
 }
 interface PubCsRound { type: string; label: string; advanceCount: number; matches: PubCsMatch[] }
 interface PubCsEvent {
@@ -831,10 +831,14 @@ function RedoNotice({ match, rules, busy, onAct }: {
     <GlassCard tone="gold" padding="md">
       <p className="text-[15px] font-bold text-[color:var(--eb-ink)]">{request.displayName}さんから「{match.label}に来ていた」と申請がありました</p>
       {value}
-      <div className="mt-3 flex gap-2">
-        <Button variant="secondary" disabled={busy} onClick={() => setAsk("redoReject")}>却下</Button>
-        <Button variant="primary" disabled={busy} onClick={() => setAsk("redoApprove")}>承認</Button>
-      </div>
+      {request.approved ? (
+        <p className="mt-3 text-[15px] text-[color:var(--eb-ink)]">承認しました。結果が変わるほかの人の承認を待っています</p>
+      ) : (
+        <div className="mt-3 flex gap-2">
+          <Button variant="secondary" disabled={busy} onClick={() => setAsk("redoReject")}>却下</Button>
+          <Button variant="primary" disabled={busy} onClick={() => setAsk("redoApprove")}>承認</Button>
+        </div>
+      )}
       {ask && (
         <BottomSheet open title={approve ? "申請を承認する" : "申請を却下する"} onClose={() => setAsk(null)}>
           <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">

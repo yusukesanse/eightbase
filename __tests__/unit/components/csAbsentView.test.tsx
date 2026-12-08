@@ -269,6 +269,15 @@ describe("確定済みの卓の「来ていた」申請と承認", () => {
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoApprove", requestedAt: AT }));
   });
 
+  test("全員の承認が要る申請で自分が承認し終えたら、ほかの人を待っていると出して、承認・却下のボタンは出さない", async () => {
+    mockGet(withRequest({ mine: false, approved: true, displayName: "申請した人", requestedAt: AT, points: 300 }), "poker");
+    render(<MahjongCsView game="poker" />);
+    const box = await notice();
+    expect(within(box).getByText("承認しました。結果が変わるほかの人の承認を待っています")).toBeInTheDocument();
+    expect(within(box).queryByRole("button", { name: "承認" })).toBeNull();
+    expect(within(box).queryByRole("button", { name: "却下" })).toBeNull();
+  });
+
   test("却下も確認をはさんで送る。ビリヤードは誰の勝ちと申請したかが出る", async () => {
     mockGet(withRequest({ mine: false, displayName: "申請した人", requestedAt: AT, winnerName: "申請した人" }, player("自分", true, 1, { rank: 1 })), "billiards");
     render(<MahjongCsView game="billiards" />);
