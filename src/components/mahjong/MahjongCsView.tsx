@@ -194,7 +194,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
           setInputError(data?.error ?? "反映に失敗しました");
           // 画面で見ていた卓の状態が古かった（ポーカーだけ expectedStatus を送る）: その場でやり直しても同じ 409 が続くので
           // シートを閉じて CS を取り直す。エラー文は閉じたあとの画面に出す（麻雀は expectedStatus を送らないので従来どおり）。
-          if (res.status === 409 && body.expectedStatus) {
+          // 申請・承認・却下の 409（申請が変わった・次の卓が始まった）も同じ: 取り直してお知らせを今の状態にする
+          if (res.status === 409 && (body.expectedStatus || body.action?.startsWith("redo"))) {
             setInputMatch(null);
             await load();
           }

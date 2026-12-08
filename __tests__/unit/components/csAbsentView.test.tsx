@@ -272,6 +272,18 @@ describe("確定済みの卓の「来ていた」申請と承認", () => {
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoWithdraw" }));
   });
 
+  test("承認が 409（申請が変わった）なら、理由を出して取り直す", async () => {
+    let gets = 0;
+    global.fetch = jest.fn(async (url: string) => (String(url).endsWith("/cs/match")
+      ? { ok: false, status: 409, json: async () => ({ error: "申請の内容が変わりました。画面を更新してください" }) }
+      : { ok: true, json: async () => { gets++; return { event: withRequest({ mine: false, displayName: "申請した人", requestedAt: AT, points: 300 }), entered: true }; } })) as jest.Mock;
+    render(<MahjongCsView game="poker" />);
+    fireEvent.click(within(await notice()).getByRole("button", { name: "承認" }));
+    fireEvent.click(screen.getByRole("button", { name: "承認する" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("申請の内容が変わりました。画面を更新してください");
+    expect(gets).toBe(2);
+  });
+
   test("申請が無ければお知らせは出ない", async () => {
     mockGet(event([player("自分", true, 100), player("相手")]), "poker");
     render(<MahjongCsView game="poker" />);
