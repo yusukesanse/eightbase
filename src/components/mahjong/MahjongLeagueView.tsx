@@ -1,5 +1,6 @@
 "use client";
 
+import { useGameSubTab } from "@/hooks/useSessionTab";
 import { useEffect, useState, useCallback } from "react";
 import { LeaguePyramid } from "@/components/LeaguePyramid";
 import { PlayerHistorySheet } from "@/components/mahjong/PlayerHistorySheet";
@@ -26,10 +27,12 @@ import { MahjongRulesTab } from "@/components/mahjong/MahjongRulesTab";
  * ※ 参加/申告タブの本体・共有プリミティブは MahjongJoinTab / MahjongReportTab / leagueShared に分離。
  */
 
-type SubTab = "league" | "join" | "report" | "cs" | "rules";
+const SUB_TABS = ["league", "join", "report", "cs", "rules"] as const;
+type SubTab = (typeof SUB_TABS)[number];
 
 export function MahjongLeagueView() {
-  const [subTab, setSubTab] = useState<SubTab>("league");
+  // 下タブは sessionStorage に覚える（再読み込みで戻す）。決済戻りのときは「参加」が優先。
+  const [subTab, setSubTab, tabReady] = useGameSubTab("mahjong", SUB_TABS);
 
   const [standings, setStandings] = useState<MahjongStanding[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string | undefined>(undefined);
@@ -213,7 +216,7 @@ export function MahjongLeagueView() {
         ]}
       />
 
-      {loading ? (
+      {loading || !tabReady ? (
         <div className="flex justify-center py-12">
           <div className="w-6 h-6 border-2 border-[color:var(--eb-green)] border-t-transparent rounded-full animate-spin" />
         </div>

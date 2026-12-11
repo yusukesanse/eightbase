@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { GAME_CATEGORIES, type ScoreboardGameId } from "@/types";
-import { findPaymentReturn } from "@/lib/gamePaymentReturn";
+import { useGameCategoryTab } from "@/hooks/useSessionTab";
 import { MahjongLeagueView } from "@/components/mahjong/MahjongLeagueView";
 import { DartsLeagueView } from "@/components/darts/DartsLeagueView";
 import { BilliardsLeagueView } from "@/components/billiards/BilliardsLeagueView";
@@ -17,17 +16,10 @@ import { SegmentedTabs } from "@/components/ui/eb";
  */
 
 
-/** 決済戻りの URL パラメータから初期表示ゲームを決める（無ければ麻雀）。 */
-function initialGameFromUrl(): ScoreboardGameId {
-  if (typeof window === "undefined") return "mahjong";
-  return findPaymentReturn(window.location.search)?.game ?? "mahjong";
-}
-
 export function GamesHub() {
-  const [gameCategory, setGameCategory] = useState<ScoreboardGameId>("mahjong");
-  useEffect(() => {
-    setGameCategory(initialGameFromUrl());
-  }, []);
+  // 選んだ種目は sessionStorage に覚える（再読み込みで戻す）。決済戻りのときは決済した種目が優先。
+  // 読み込みが済むまで種目の画面は出さない（既定の麻雀を一瞬出すと、通算順位などの取得が無駄に走る）。
+  const [gameCategory, setGameCategory, ready] = useGameCategoryTab();
 
   // 麻雀以外の読み取り専用ランキング（専用ビューを持たない種目のフォールバック＝現状ポーカー以外は全て専用ビュー）。
 
@@ -44,7 +36,7 @@ export function GamesHub() {
         onChange={(id) => setGameCategory(id as ScoreboardGameId)}
       />
 
-      {gameCategory === "mahjong" ? (
+      {!ready ? null : gameCategory === "mahjong" ? (
         <MahjongLeagueView />
       ) : gameCategory === "darts" ? (
         <DartsLeagueView />

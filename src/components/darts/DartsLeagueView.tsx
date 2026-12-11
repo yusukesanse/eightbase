@@ -1,5 +1,6 @@
 "use client";
 
+import { useGameSubTab } from "@/hooks/useSessionTab";
 import { useEffect, useState, useCallback } from "react";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { completeDartsEntryPayment } from "@/lib/dartsPayment";
@@ -17,10 +18,12 @@ import type { DartsPaymentStatus, DartsScheduleEntry } from "@/types/darts";
  * ※「卓確認/申告」（当日フロー・GMパネル）は次の実装増分で追加する。
  */
 
-type SubTab = "league" | "join" | "report" | "cs" | "rules";
+const SUB_TABS = ["league", "join", "report", "cs", "rules"] as const;
+type SubTab = (typeof SUB_TABS)[number];
 
 export function DartsLeagueView() {
-  const [subTab, setSubTab] = useState<SubTab>("league");
+  // 下タブは sessionStorage に覚える（再読み込みで戻す）。決済戻りのときは「参加」が優先。
+  const [subTab, setSubTab, tabReady] = useGameSubTab("darts", SUB_TABS);
 
   // 参加状況（カレンダー・月1回制御・支払い状態）
   const [enteredDates, setEnteredDates] = useState<Set<string>>(new Set());
@@ -138,7 +141,7 @@ export function DartsLeagueView() {
         ]}
       />
 
-      {loading ? (
+      {loading || !tabReady ? (
         <div className="flex justify-center py-12">
           <div
             className="w-6 h-6 rounded-full animate-spin border-2 border-t-transparent"

@@ -1,5 +1,6 @@
 "use client";
 
+import { useGameSubTab } from "@/hooks/useSessionTab";
 import { useEffect, useState, useCallback } from "react";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { completeBilliardsEntryPayment } from "@/lib/billiardsPayment";
@@ -16,10 +17,12 @@ import type { BilliardsPaymentStatus, BilliardsScheduleEntry } from "@/types/bil
  * タブ: リーグ / 参加 / 対戦記録 / CS / ルール・約款。CS は4種目共通の MahjongCsView。
  */
 
-type SubTab = "league" | "join" | "match" | "cs" | "rules";
+const SUB_TABS = ["league", "join", "match", "cs", "rules"] as const;
+type SubTab = (typeof SUB_TABS)[number];
 
 export function BilliardsLeagueView() {
-  const [subTab, setSubTab] = useState<SubTab>("league");
+  // 下タブは sessionStorage に覚える（再読み込みで戻す）。決済戻りのときは「参加」が優先。
+  const [subTab, setSubTab, tabReady] = useGameSubTab("billiards", SUB_TABS);
 
   const [enteredDates, setEnteredDates] = useState<Set<string>>(new Set());
   const [paymentRequired, setPaymentRequired] = useState(false);
@@ -125,7 +128,7 @@ export function BilliardsLeagueView() {
         ]}
       />
 
-      {loading ? (
+      {loading || !tabReady ? (
         <div className="flex justify-center py-12"><div className="w-6 h-6 border-2 border-[color:var(--eb-green)] border-t-transparent rounded-full animate-spin" /></div>
       ) : subTab === "league" ? (
         <BilliardsLeagueBoard />

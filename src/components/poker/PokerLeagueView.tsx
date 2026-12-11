@@ -1,5 +1,6 @@
 "use client";
 
+import { useGameSubTab } from "@/hooks/useSessionTab";
 import { useEffect, useState, useCallback } from "react";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { completePokerEntryPayment } from "@/lib/pokerPayment";
@@ -16,10 +17,12 @@ import type { PokerPaymentStatus, PokerScheduleEntry } from "@/types/poker";
  * タブ: リーグ（通算チップ順）/ 参加（開催日カレンダー＋参加/決済）/ 当日（ディーラー進行）/ CS / ルール。
  */
 
-type SubTab = "league" | "join" | "game" | "cs" | "rules";
+const SUB_TABS = ["league", "join", "game", "cs", "rules"] as const;
+type SubTab = (typeof SUB_TABS)[number];
 
 export function PokerLeagueView() {
-  const [subTab, setSubTab] = useState<SubTab>("league");
+  // 下タブは sessionStorage に覚える（再読み込みで戻す）。決済戻りのときは「参加」が優先。
+  const [subTab, setSubTab, tabReady] = useGameSubTab("poker", SUB_TABS);
 
   const [enteredDates, setEnteredDates] = useState<Set<string>>(new Set());
   const [paymentRequired, setPaymentRequired] = useState(false);
@@ -125,7 +128,7 @@ export function PokerLeagueView() {
         ]}
       />
 
-      {loading ? (
+      {loading || !tabReady ? (
         <div className="flex justify-center py-12">
           <div className="w-6 h-6 border-2 border-[color:var(--eb-green)] border-t-transparent rounded-full animate-spin" />
         </div>
