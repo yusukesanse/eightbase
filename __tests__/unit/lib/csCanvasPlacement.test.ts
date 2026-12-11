@@ -1,4 +1,4 @@
-import { CANVAS_COORD_LIMIT, TABLE_GAP, nextTablePosition } from "@/lib/mahjongCsCanvas";
+import { CANVAS_COORD_LIMIT, TABLE_GAP, addTable, fillEmptySeats, nextTablePosition, type CanvasDraft } from "@/lib/mahjongCsCanvas";
 import type { MahjongCsCanvasTable } from "@/types";
 
 // 「卓を追加」の置き場所: 重ねず、最後に追加した卓の右隣へ並べる
@@ -35,5 +35,18 @@ describe("nextTablePosition", () => {
       expect(tables.some((t) => Math.abs(t.x - p.x) < W && Math.abs(t.y - p.y) < H)).toBe(false);
       tables.push(table(`t${i}`, p.x, p.y));
     }
+  });
+});
+
+describe("fillEmptySeats（「卓を追加」で並べた卓）", () => {
+  it("横一列の5卓・16人・4席なら、左の4卓が埋まり、右端の卓は空のまま残る", () => {
+    let d: CanvasDraft = { seedUserIds: [], tables: [] };
+    for (const id of ["t1", "t2", "t3", "t4", "t5"]) {
+      const p = next(d.tables);
+      d = addTable(d, id, p.x, p.y, 1);
+    }
+    const ids = Array.from({ length: 16 }, (_, i) => `p${i}`);
+    const out = fillEmptySeats(d, ids, 4);
+    expect(out.tables.map((t) => t.playerIds)).toEqual([ids.slice(0, 4), ids.slice(4, 8), ids.slice(8, 12), ids.slice(12, 16), []]);
   });
 });

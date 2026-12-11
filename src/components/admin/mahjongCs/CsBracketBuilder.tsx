@@ -202,6 +202,7 @@ function Builder({ event, onChanged, onError, rules }: Props) {
             disabled={busy || !hasTables}
             onClick={() => update((current) => fillEmptySeats(current, ids, r.maxSeats))}
           >未配置の人を空席に入れる</Button>
+          <p className="text-xs">先に矢印を引いておくと、矢印が入る卓（決勝など）には入れません</p>
           {!hasTables && <p className="text-xs">先に卓を追加してください</p>}
         </div>}
         <CsBracketCanvas rules={r} draft={draft} entrantsById={new Map(entrants.map(entry => [entry.lineUserId, entry]))}
