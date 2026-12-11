@@ -34,6 +34,7 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
     p: { lineUserId: string; displayName: string; pictureUrl?: string; points?: number | null; rank?: number | null; absent?: boolean },
     claims?: Record<string, string>,
     tiebreakPending = false,
+    tie: { tied?: boolean; values?: number[] } = {},
   ) => {
     // 旧形式のビリヤードは結果が won にある（rank はリーグのシード順位）。表示だけ着順に直す
     const legacyRank = winner && !manual ? legacyWinRank(p) : undefined;
@@ -49,6 +50,10 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
       ...(p.absent ? { absent: true } : {}),
       // 追加勝負（麻雀は着順選び）の今の回をまだ出していない（同卓の人が欠席にできる相手）。真偽値だけ
       ...(tiebreakPending ? { tiebreakPending: true } : {}),
+      // 追加勝負（麻雀は着順決め）の対象。卓の全員に見せる（誰と誰が同点か）
+      ...(tie.tied ? { tied: true } : {}),
+      // 確定した卓の追加勝負の値（回の順）。持ち点と同じく確定後は全員に見せる（同点からどう決まったか）
+      ...(tie.values?.length ? { tiebreakValues: tie.values } : {}),
       // 勝者申告: 申告済みかだけ返す（誰を勝者にしたかは返さない）
       ...(winner && manual ? { claimed: claims?.[p.lineUserId] != null } : {}),
     };
@@ -125,7 +130,9 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
             !!tb && !!meIn && !p.absent && sameGroup!(meIn, p)
             // 承認でやり直した卓は、承認した人に、戻った人のぶんだけ（markAbsent と同じ条件。押しても 409 になる印を出さない）
             && (!m.redoApproved || (m.redoApproved.by.includes(userId) && p.lineUserId === m.redoApproved.lineUserId))
-            && p.tiebreakPoints?.[tb.tiebreakLevel[p.lineUserId] - 1] == null)),
+            && p.tiebreakPoints?.[tb.tiebreakLevel[p.lineUserId] - 1] == null,
+            { tied: !!tb?.tiebreakLevel[p.lineUserId],
+              values: m.status === "completed" && rules.game !== "mahjong" && !winner ? p.tiebreakPoints?.filter((v) => v != null) : undefined })),
           ...(typeof m.advanceCount === "number" ? { advanceCount: m.advanceCount } : {}),
           pendingSeats: (m.seats ?? []).flatMap((seat) =>
             seat?.kind === "ticket" && typeof seat.fromMatchId === "string" && !seat.lineUserId

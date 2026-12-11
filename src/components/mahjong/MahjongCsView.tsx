@@ -25,6 +25,10 @@ interface PubCsPlayer {
   absent?: boolean;
   /** 追加勝負（麻雀は着順選び）で自分と同じ同点の組にいて、今の回をまだ出していない */
   tiebreakPending?: boolean;
+  /** 追加勝負（麻雀は着順決め）の対象（卓の全員に見える） */
+  tied?: boolean;
+  /** 確定した卓の追加勝負の値（回の順） */
+  tiebreakValues?: number[];
 }
 interface PubCsMatch {
   advanceCount?: number;
@@ -710,7 +714,7 @@ function MatchCard({
       </div>
       <div className="flex flex-col gap-1">
         {players.map((p, i) => (
-          <PlayerRow key={i} p={p} done={done} advanced={done && !p.absent && p.rank != null && p.rank <= passCount} final={final} winner={winner} third={third}
+          <PlayerRow key={i} p={p} tiebreakLabel={rules.tiebreakLabel} done={done} advanced={done && !p.absent && p.rank != null && p.rank <= passCount} final={final} winner={winner} third={third}
             toThird={done && match.loserAdvances === true && p.rank === 2}
             action={!canAbsent || p.isMe ? undefined
               // 追加勝負の途中は同卓の人は取り消せない（サーバーが 409）
@@ -864,8 +868,8 @@ function RedoNotice({ match, rules, busy, onAct }: {
 }
 
 /** 選手の行: [着順] [アバター] [名前＋補足] [点数]。確定した卓だけ着順と点数を出す。 */
-function PlayerRow({ p, done, advanced, final, winner = false, third = false, toThird = false, action }: {
-  p: PubCsPlayer; done: boolean; advanced: boolean; final: boolean; winner?: boolean; third?: boolean; toThird?: boolean;
+function PlayerRow({ p, tiebreakLabel = "", done, advanced, final, winner = false, third = false, toThird = false, action }: {
+  p: PubCsPlayer; tiebreakLabel?: string; done: boolean; advanced: boolean; final: boolean; winner?: boolean; third?: boolean; toThird?: boolean;
   /** 欠席にする／取り消す（同卓の人だけに出す） */
   action?: { label: string; ariaLabel: string; disabled?: boolean; onClick: () => void };
 }) {
@@ -873,7 +877,7 @@ function PlayerRow({ p, done, advanced, final, winner = false, third = false, to
   const reported = winner ? p.claimed === true : p.points != null;
   const sub = p.absent ? "欠席" : done
     ? advanced ? (third ? "3位" : final && p.rank === 1 ? "優勝" : "次のラウンドへ進出") : toThird ? "3位決定戦へ" : null
-    : reported ? "申告済み" : "まだ申告していません";
+    : p.tied ? `同点・${tiebreakLabel}` : reported ? "申告済み" : "まだ申告していません";
   return (
     <div
       data-cs-row
@@ -909,6 +913,11 @@ function PlayerRow({ p, done, advanced, final, winner = false, third = false, to
       {done && (
         <span className="shrink-0 text-[15px] font-bold tabular-nums text-[color:var(--eb-ink)]">
           {winner ? (p.rank == null ? "—" : p.rank === 1 ? "勝" : "敗") : p.points != null ? fmtPoints(p.points) : "—"}
+          {p.tiebreakValues && (
+            <span className="block text-right text-[11px] font-bold text-[color:var(--eb-ink-muted)]">
+              {tiebreakLabel} {p.tiebreakValues.map(fmtPoints).join(" / ")}
+            </span>
+          )}
         </span>
       )}
     </div>

@@ -274,6 +274,33 @@ describe("B1. 追加勝負が2回目に進んだあと、古い画面（1回目�
   });
 });
 
+describe("B1b. 同点の表示: 追加勝負の間は同点の人が全員に分かり、確定後は追加勝負の値が見える", () => {
+  test.each([poker, darts])("$name", async (kit) => {
+    const db = await start(kit);
+    const { matchId, players: [a, b, c] } = kit.first;
+    const pts = kit === poker ? [500, 500, 100] : [900, 500, 500];
+    const [t1, t2] = kit === poker ? [a, b] : [b, c];
+    await reportAll(kit, matchId, [a, b, c], (i) => ({ points: pts[i] }));
+    type P = { displayName: string; tied?: boolean; tiebreakValues?: number[] };
+    const rows = (uid: string) => (toPublicCs(ev(db, kit) as unknown as MahjongCsEvent, uid, kit.rules).rounds
+      .flatMap((r) => r.matches).find((m) => m.matchId === matchId)!.players as P[]);
+    // 同点でない人（卓の外の人の画面でも）にも、誰が同点かが分かる
+    for (const viewer of [a, b, c, "outsider"]) {
+      expect(rows(viewer).filter((p) => p.tied).map((p) => p.displayName).sort()).toEqual([t1, t2].sort());
+    }
+    // 追加勝負の途中は値を見せない
+    await ok(kit, t1, matchId, { points: 60, expectedStatus: "tiebreak", tiebreakRound: 1 });
+    expect(rows(c).some((p) => p.tiebreakValues)).toBe(false);
+    await ok(kit, t2, matchId, { points: 40, expectedStatus: "tiebreak", tiebreakRound: 1 });
+    // 確定後は同点の印が消え、追加勝負の値が全員に見える
+    const done = rows("outsider");
+    expect(done.some((p) => p.tied)).toBe(false);
+    expect(done.find((p) => p.displayName === t1)?.tiebreakValues).toEqual([60]);
+    expect(done.find((p) => p.displayName === t2)?.tiebreakValues).toEqual([40]);
+    expect(done.filter((p) => p.tiebreakValues)).toHaveLength(2);
+  });
+});
+
 describe("B2. 開催日より前の日でも申告できる（塞ぐと、開催日の登録ミスで当日止まるため意図的）", () => {
   test.each(KITS)("$name: 開催日の前日（JST）でも受け付ける", async (kit) => {
     await start(kit);
