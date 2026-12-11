@@ -212,6 +212,9 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
         // シートを閉じるのは取り直しのあと（先に閉じると、更新前の表示が1〜2秒見える）。その間は busy で送信できない
         await load();
         setInputMatch(null);
+      } catch {
+        // 通信そのものの失敗。確認シートは呼び出し側で閉じるので、エラー文を画面に残す
+        setInputError("通信に失敗しました。もう一度お試しください");
       } finally {
         setBusy(false);
       }
