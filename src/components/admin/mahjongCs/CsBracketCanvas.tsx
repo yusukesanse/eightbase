@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode, PointerEvent as ReactPointerEvent } from "react";
 import {
-  addTable, tableLabels, connect, disconnect, incomingCount, moveTable, openSeats,
+  addTable, nextTablePosition, tableLabels, connect, disconnect, incomingCount, moveTable, openSeats,
   removeTable, removePlayer, setTableAdvance, renameTable, classifyWheel, connectLoser, disconnectLoser,
 } from "@/lib/mahjongCsCanvas";
 import type { CanvasDraft } from "@/lib/mahjongCsCanvas";
@@ -312,13 +312,14 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
     const rect = frame.current!.getBoundingClientRect();
     const { x, y, z } = view.current;
     const suffix = globalThis.crypto?.randomUUID?.().slice(0, 8) ?? Math.random().toString(36).slice(2, 10).padEnd(8, "0");
-    let tableX = (rect.width / 2 - x) / z - CARD_W / 2;
-    let tableY = (rect.height / 2 - y) / z - cardH / 2;
-    while (draft.tables.some((table) => Math.abs(table.x - tableX) < 0.01 && Math.abs(table.y - tableY) < 0.01)) {
-      tableX += 24;
-      tableY += 24;
+    const at = nextTablePosition(draft.tables, { x: (rect.width / 2 - x) / z - CARD_W / 2, y: (rect.height / 2 - y) / z - cardH / 2 }, CARD_W, cardH);
+    onChange(addTable(draft, `t_${suffix}`, at.x, at.y, 1));
+    // 右隣が画面の外なら、置いた卓が見えるように画面を寄せる（拡大率は変えない）
+    const left = x + at.x * z;
+    const top = y + at.y * z;
+    if (left < 0 || top < 0 || left + CARD_W * z > rect.width || top + cardH * z > rect.height) {
+      paintView({ z, x: rect.width / 2 - (at.x + CARD_W / 2) * z, y: rect.height / 2 - (at.y + cardH / 2) * z });
     }
-    onChange(addTable(draft, `t_${suffix}`, tableX, tableY, 1));
   }
   const buttonClass = "rounded-lg border border-[color:var(--eb-line)] bg-white px-3 py-2 text-xs font-bold";
   return (

@@ -197,15 +197,19 @@ test("fit all places the complete table bounds inside the visible frame", () => 
 });
 
 
-test("repeated additions have distinct names and stagger positions without refitting", () => {
+test("repeated additions have distinct names and line up to the right without overlapping or rescaling", () => {
   const { onChange, rerender, props, container } = setup({ seedUserIds: [], tables: [] });
   for (let i = 0; i < 3; i++) {
     fireEvent.click(screen.getByRole("button", { name: "卓を追加" }));
     const next = onChange.mock.calls[i][0] as CanvasDraft;
-    expect(next.tables[i]).toMatchObject({ x: 300 + 24 * i, y: 90 + 24 * i });
+    expect(next.tables[i]).toMatchObject({ x: 300 + 240 * i, y: 90 });
     rerender(<CsBracketCanvas {...props} draft={next} />);
     if (i > 0) expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(i === 1 ? ["卓A", "卓B"] : ["卓A", "卓B", "卓C"]);
     expect(viewport(container).z).toBe(1);
+    // 画面の外に置いた卓は、見える位置まで画面を寄せる（拡大率は変えない）
+    const view = viewport(container);
+    expect(view.x + next.tables[i].x).toBeGreaterThanOrEqual(0);
+    expect(view.x + next.tables[i].x + 200).toBeLessThanOrEqual(800);
   }
 });
 

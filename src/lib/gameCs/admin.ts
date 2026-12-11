@@ -12,7 +12,7 @@ import { writeAuditLog, type AuditEventType } from "@/lib/auditLog";
 import { isIsoWithOffset, isManualCs, rebalanceEntries, closeEntriesIfDue, entrantsFromEntries } from "@/lib/mahjongCsEntry";
 import { auditLazyClose, ensureCsClosed } from "@/lib/mahjongCsServer";
 import { validateBracket, buildRunningRounds, validAdvance } from "@/lib/mahjongCsBracket";
-import { canvasToRounds } from "@/lib/mahjongCsCanvas";
+import { CANVAS_COORD_LIMIT, canvasToRounds } from "@/lib/mahjongCsCanvas";
 import { fetchPriorityUserIds, leagueStanding } from "@/lib/gameCsLeague";
 import { resolveProfile } from "@/lib/gameCs/entry";
 import type { GameCsRules } from "@/lib/gameCsRules";
@@ -140,8 +140,8 @@ function isBracketCanvas(value: unknown, rules: GameCsRules): value is MahjongCs
     if (!record(table) || typeof table.id !== "string" || table.id.length < 1 || table.id.length > 64
       || (table.name !== undefined && (typeof table.name !== "string" || table.name.trim().length < 1 || table.name.trim().length > 20))
       || tableIds.has(table.id)
-      || typeof table.x !== "number" || !(Math.abs(table.x) <= 1e6)
-      || typeof table.y !== "number" || !(Math.abs(table.y) <= 1e6)
+      || typeof table.x !== "number" || !(Math.abs(table.x) <= CANVAS_COORD_LIMIT)
+      || typeof table.y !== "number" || !(Math.abs(table.y) <= CANVAS_COORD_LIMIT)
       || typeof table.advanceCount !== "number" || !validAdvance(table.advanceCount)
       || (table.to !== null && (typeof table.to !== "string" || table.to.length > 64))
       // 敗者の矢印はルール表で許した種目（ビリヤード）だけ。null・未指定は「矢印なし」

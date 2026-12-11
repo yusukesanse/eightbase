@@ -148,6 +148,35 @@ export function keepEntrants(draft: CanvasDraft, entrantIds: string[]): CanvasDr
   };
 }
 
+/** 卓の座標の上限（絶対値）。サーバーの下書きの検証（gameCs/admin.ts）と同じ値を使う。 */
+export const CANVAS_COORD_LIMIT = 1e6;
+/** 「卓を追加」で並べるときの卓どうしの間隔 */
+export const TABLE_GAP = 40;
+
+/**
+ * 「卓を追加」の置き場所。卓が無ければ画面の中央、あれば最後に追加した卓の右隣（同じ高さ）。
+ * そこに卓があればさらに右へ。座標の上限を超えるなら、いちばん下の卓の下の行の左端へ折り返す。
+ */
+export function nextTablePosition(
+  tables: MahjongCsCanvasTable[], center: { x: number; y: number }, cardW: number, cardH: number,
+): { x: number; y: number } {
+  const last = tables[tables.length - 1];
+  if (!last) return center;
+  let x = last.x + cardW + TABLE_GAP;
+  const y = last.y;
+  // 重なる卓があるたびにその右へ進むので、卓の数だけ回れば必ず空きに着く
+  for (let i = 0; i <= tables.length; i++) {
+    if (x > CANVAS_COORD_LIMIT) {
+      // 折り返し先はどの卓よりも下なので、重なりを調べ直す必要はない
+      return { x: Math.min(...tables.map((t) => t.x)), y: Math.min(CANVAS_COORD_LIMIT, Math.max(...tables.map((t) => t.y)) + cardH + TABLE_GAP) };
+    }
+    const hit = tables.find((t) => Math.abs(t.x - x) < cardW && Math.abs(t.y - y) < cardH);
+    if (!hit) break;
+    x = hit.x + cardW + TABLE_GAP;
+  }
+  return { x, y };
+}
+
 export function addTable(d: CanvasDraft, id: string, x: number, y: number, advanceCount: number): CanvasDraft {
   const next = clone(d);
   if (!next.tables.some((t) => t.id === id)) next.tables.push({ id, x, y, advanceCount, to: null, playerIds: [] });
