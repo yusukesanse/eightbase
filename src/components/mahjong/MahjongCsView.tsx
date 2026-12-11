@@ -198,8 +198,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
           // シートを閉じて CS を取り直す。エラー文は閉じたあとの画面に出す（麻雀は expectedStatus を送らないので従来どおり）。
           // 申請・承認・却下の 409（申請が変わった・次の卓が始まった）も同じ: 取り直してお知らせを今の状態にする
           if (res.status === 409 && (body.expectedStatus || body.action?.startsWith("redo"))) {
-            setInputMatch(null);
             await load();
+            setInputMatch(null);
           }
           return;
         }
@@ -209,8 +209,9 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
           await load();
           return;
         }
-        setInputMatch(null);
+        // シートを閉じるのは取り直しのあと（先に閉じると、更新前の表示が1〜2秒見える）。その間は busy で送信できない
         await load();
+        setInputMatch(null);
       } finally {
         setBusy(false);
       }
@@ -451,7 +452,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
           <div className="mt-6 flex gap-2">
             <Button variant="secondary" onClick={() => setRedoConfirm(null)}>戻る</Button>
             <Button variant="primary" disabled={busy}
-              onClick={() => { reportMatch(event.csEventId, redoConfirm.matchId, redoConfirm.body); setRedoConfirm(null); }}>申請する</Button>
+              onClick={async () => { await reportMatch(event.csEventId, redoConfirm.matchId, redoConfirm.body); setRedoConfirm(null); }}>申請する</Button>
           </div>
         </BottomSheet>
       )}
@@ -648,9 +649,9 @@ function MatchCard({
   busy?: boolean;
   onInput: () => void;
   /** 「あなたの卓」だけ: 同卓の人を欠席にする／取り消す */
-  onAbsent?: (targetIndex: number, absent: boolean) => void;
+  onAbsent?: (targetIndex: number, absent: boolean) => void | Promise<void>;
   /** 「あなたの卓」だけ: 値を添えない「来ていた」申請（追加勝負の値を出さずに欠席にされた人） */
-  onRedoRequest?: () => void;
+  onRedoRequest?: () => void | Promise<void>;
 }) {
   const [absentAsk, setAbsentAsk] = useState<number | null>(null);
   const [redoAsk, setRedoAsk] = useState(false);
@@ -742,7 +743,7 @@ function MatchCard({
           <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">同卓の人が承認すると、{pickRank ? "着順選び" : rules.tiebreakLabel}からやり直します</p>
           <div className="mt-6 flex gap-2">
             <Button variant="secondary" onClick={() => setRedoAsk(false)}>戻る</Button>
-            <Button variant="primary" disabled={busy} onClick={() => { onRedoRequest?.(); setRedoAsk(false); }}>申請する</Button>
+            <Button variant="primary" disabled={busy} onClick={async () => { await onRedoRequest?.(); setRedoAsk(false); }}>申請する</Button>
           </div>
         </BottomSheet>
       )}
@@ -751,7 +752,7 @@ function MatchCard({
           <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">{players[absentAsk].displayName}さんを欠席にします。欠席の人はこの卓で最下位になります</p>
           <div className="mt-6 flex gap-2">
             <Button variant="secondary" onClick={() => setAbsentAsk(null)}>戻る</Button>
-            <Button variant="danger" disabled={busy} onClick={() => { onAbsent?.(absentAsk, true); setAbsentAsk(null); }}>欠席にする</Button>
+            <Button variant="danger" disabled={busy} onClick={async () => { await onAbsent?.(absentAsk, true); setAbsentAsk(null); }}>欠席にする</Button>
           </div>
         </BottomSheet>
       )}
@@ -808,7 +809,7 @@ function MatchCard({
 /** 確定済みの卓の「来ていた」申請のお知らせ。申請した本人には取り下げ、承認できる同卓の人には承認・却下（確認つき）を出す。 */
 function RedoNotice({ match, rules, busy, onAct }: {
   match: PubCsMatch; rules: GameCsRules; busy: boolean;
-  onAct: (action: "redoWithdraw" | "redoApprove" | "redoReject") => void;
+  onAct: (action: "redoWithdraw" | "redoApprove" | "redoReject") => void | Promise<void>;
 }) {
   const [ask, setAsk] = useState<"redoApprove" | "redoReject" | null>(null);
   const request = match.redoRequest;
@@ -849,7 +850,7 @@ function RedoNotice({ match, rules, busy, onAct }: {
           {value}
           <div className="mt-6 flex gap-2">
             <Button variant="secondary" onClick={() => setAsk(null)}>戻る</Button>
-            <Button variant={approve ? "primary" : "danger"} disabled={busy} onClick={() => { onAct(ask); setAsk(null); }}>
+            <Button variant={approve ? "primary" : "danger"} disabled={busy} onClick={async () => { await onAct(ask); setAsk(null); }}>
               {approve ? "承認する" : "却下する"}
             </Button>
           </div>
