@@ -971,7 +971,7 @@ function CsInputSheet({
   // 勝者を申告する種目（ビリヤード）・点数を申告する種目（ポーカー・ダーツ）は別シート（hooks の後ろで分岐する）。
   if (iAmIn && rules.report === "winner") {
     return (
-      <WinnerInputSheet match={match} rules={rules} busy={busy} error={error} submitLabel={submitLabel}
+      <WinnerInputSheet match={match} rules={rules} busy={busy} error={error} submitLabel={submitLabel} request={request}
         onClose={onClose} onReport={(winner) => onReport({ winner, expectedStatus: match.status })} />
     );
   }
@@ -1207,8 +1207,10 @@ function ChipsInputSheet({ match, rules, advancement, busy, error, submitLabel, 
  * 2人の申告が一致した瞬間に確定するので、送る前に画面内で1回確認する（confirm() は LINE で使わない）。
  * 相手の lineUserId は画面に来ないので、me / opponent で送る。
  */
-function WinnerInputSheet({ match, rules, busy, error, submitLabel, onClose, onReport }: {
+function WinnerInputSheet({ match, rules, busy, error, submitLabel, request = false, onClose, onReport }: {
   match: PubCsMatch;
+  /** 確定済みの卓の「来ていた」申請として開いた（通常の申告と文言を分ける） */
+  request?: boolean;
   rules: GameCsRules;
   busy: boolean;
   error: string | null;
@@ -1219,15 +1221,19 @@ function WinnerInputSheet({ match, rules, busy, error, submitLabel, onClose, onR
   const [picked, setPicked] = useState<"me" | "opponent" | null>(null);
   const me = match.players.find((p) => p.isMe);
   const opponent = match.players.find((p) => !p.isMe);
-  const pickedName = picked === "me" ? me?.displayName : opponent?.displayName;
+  const pickedName = picked === "me" ? "あなた" : `${opponent?.displayName ?? "相手"}さん`;
 
   return (
-    <BottomSheet open title={`${match.label} の結果`} onClose={onClose}>
+    <BottomSheet open title={request ? "来ていたことを申請する" : `${match.label} の結果`} onClose={onClose}>
       {picked ? (
         <>
-          <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">「{pickedName}」の勝ちで申告します。よろしいですか？</p>
+          <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">
+            {pickedName}の勝ちで{request ? "申請" : "申告"}します。よろしいですか？
+          </p>
           <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">
-            2人の申告が一致すると結果が確定します。確定後は変更できません。
+            {request
+              ? "相手が承認すると、この卓の結果を決め直します。"
+              : "2人の申告が一致すると結果が確定します。確定後は変更できません。"}
           </p>
           {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
           <div className="mt-6 flex gap-2">
@@ -1238,7 +1244,9 @@ function WinnerInputSheet({ match, rules, busy, error, submitLabel, onClose, onR
       ) : (
         <>
           <p className="text-[14px] text-[color:var(--eb-ink-muted)] mb-3">
-            {opponent?.absent ? "相手は欠席です。自分の勝ちを申告すると確定します。" : "対戦した2人がそれぞれ申告します。2人の申告が一致すると確定します。"}
+            {request
+              ? "あなたは欠席になっています。実際の勝敗を選んで申請してください。"
+              : opponent?.absent ? "相手は欠席です。自分の勝ちを申告すると確定します。" : "対戦した2人がそれぞれ申告します。2人の申告が一致すると確定します。"}
           </p>
           <div className="block text-[14px] font-bold text-[color:var(--eb-ink)] mb-2">{rules.reportLabel}</div>
           <div className="flex flex-col gap-2">

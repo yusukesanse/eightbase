@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 
 /**
  * デザインハンドオフ準拠のボトムシート／センターモーダル。
@@ -54,7 +55,8 @@ export function BottomSheet({
 
   if (!open) return null;
 
-  return (
+  // body 直下へ出す。backdrop-filter を持つカード（eb-glass 等）の中で開くと fixed がカード基準になり、シートがカード内に閉じ込められる
+  return createPortal(
     <div
       className="fixed inset-0 z-[80] flex items-end justify-center"
       style={{ background: SCRIM, animation: "ebFadeIn 160ms ease-out" }}
@@ -97,7 +99,8 @@ export function BottomSheet({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -128,7 +131,7 @@ export function CenterModal({
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-[80] flex items-center justify-center px-5"
       style={{ background: SCRIM, animation: "ebFadeIn 160ms ease-out" }}
@@ -143,6 +146,7 @@ export function CenterModal({
       >
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

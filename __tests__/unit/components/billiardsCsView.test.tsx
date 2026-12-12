@@ -61,7 +61,7 @@ test("申告は「勝ったのは？」に自分か相手のボタンで答え�
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.getByRole("button", { name: "自分（あなた）" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "相手" }));
-  expect(screen.getByText("「相手」の勝ちで申告します。よろしいですか？")).toBeInTheDocument();
+  expect(screen.getByText("相手さんの勝ちで申告します。よろしいですか？")).toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalledWith("/api/billiards/cs/match", expect.anything());
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/billiards/cs/match", expect.objectContaining({
@@ -195,4 +195,19 @@ test("開催日を「開催日 12月1日（火）」の形で出す", async () =
   mockGet(event());
   render(<MahjongCsView game="billiards" />);
   expect(await screen.findByText("開催日 12月1日（火）")).toBeInTheDocument();
+});
+
+test("欠席にされた人の「来ていた」申請は申請用の文言で出し、redoRequest として送る（通常の申告の「確定後は変更できません」を出さない）", async () => {
+  mockGet(event([match({ status: "completed", canRedo: true,
+    players: [{ ...player("自分", true, 2), absent: true }, player("相手", false, 1)] })]));
+  render(<MahjongCsView game="billiards" />);
+  fireEvent.click(await within(await myTable()).findByRole("button", { name: "来ていたことを申請する" }));
+  expect(screen.getByRole("heading", { name: "来ていたことを申請する" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "自分（あなた）" }));
+  expect(screen.getByText("あなたの勝ちで申請します。よろしいですか？")).toBeInTheDocument();
+  expect(screen.queryByText(/確定後は変更できません/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "申請する" }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/billiards/cs/match", expect.objectContaining({ method: "PATCH" })));
+  const call = (fetch as jest.Mock).mock.calls.find(([u]) => u === "/api/billiards/cs/match");
+  expect(JSON.parse(call[1].body)).toMatchObject({ action: "redoRequest", winner: "me" });
 });
