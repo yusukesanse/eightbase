@@ -802,16 +802,34 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       expect(match(db, poker2, "X")).toMatchObject({ status: "completed", redoRequest: { points: 999 } });
 
       await redoOk(poker2, "x1", "X", "redoReject", { requestedAt: requestedAt(db, poker2, "X") });
-      expect(snapshot(db, poker2)).toBe(frozen);
+      // 却下で変わるのは「却下された人」の記録だけ（卓・勝ち上がりは動かない）
+      const rejected = (ids: string[]) => JSON.stringify({ ...JSON.parse(frozen), rounds: JSON.parse(frozen).rounds.map((r: { matches: Match[] }) =>
+        ({ ...r, matches: r.matches.map((m) => (m.matchId === "X" ? { ...m, redoRejectedIds: ids } : m)) })) });
+      expect(snapshot(db, poker2)).toBe(rejected(["x2"]));
       expect(writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
         eventType: "cs.absentRedoRejected", actor: "x1", target: { lineUserId: "x2" }, meta: expect.objectContaining({ points: 999 }) }));
-      // 却下されたらまた申請できる。本人は取り下げられる（他人は取り下げられない）
-      await redoOk(poker2, "x2", "X", "redoRequest", { points: 70 });
+      // 却下された人は、同じ卓にもう申請できない（申請と却下の繰り返しで次の卓を止め続けられないように）。画面にも申請の印を出さない
+      const again = await redo(poker2, "x2", "X", "redoRequest", { points: 70 });
+      expect(again.status).toBe(409);
+      expect((await again.json()).error).toBe("この卓の申請は却下されました。管理者に連絡してください");
+      expect(pubMatch(db, poker2, "x2", "X")).not.toHaveProperty("canRedo");
+      // 却下された人の ID は公開しない
+      expect(JSON.stringify(pubMatch(db, poker2, "x1", "X"))).not.toContain("redoRejectedIds");
+      // 同じ卓のほかの欠席者（x3）は影響を受けない。本人は取り下げられ（他人は取り下げられない）、取り下げたらまた申請できる
+      expect(pubMatch(db, poker2, "x3", "X").canRedo).toBe(true);
+      await redoOk(poker2, "x3", "X", "redoRequest", { points: 70 });
       expect((await redo(poker2, "x1", "X", "redoWithdraw")).status).toBe(403);
-      await redoOk(poker2, "x2", "X", "redoWithdraw");
-      expect(snapshot(db, poker2)).toBe(frozen);
+      await redoOk(poker2, "x3", "X", "redoWithdraw");
+      expect(snapshot(db, poker2)).toBe(rejected(["x2"]));
+      await redoOk(poker2, "x3", "X", "redoRequest", { points: 70 });
+      await redoOk(poker2, "x3", "X", "redoWithdraw");
+      // 管理者が卓を直したら、却下の記録は残さない（管理者の入力を正とする）
+      const fixed = await handleAdminCsFix({ json: async () => ({ action: "editMatch", matchId: "X", absentUserIds: ["x2", "x3"],
+        results: [{ lineUserId: "x1", points: 100 }] }) } as unknown as NextRequest, { params: Promise.resolve({ csEventId: "cs1" }) }, poker2.rules);
+      expect(fixed.status).toBe(200);
+      expect(match(db, poker2, "X")).not.toHaveProperty("redoRejectedIds");
       expect(writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
-        eventType: "cs.absentRedoRequested", actor: "x2", meta: expect.objectContaining({ withdrawn: true }) }));
+        eventType: "cs.absentRedoRequested", actor: "x3", meta: expect.objectContaining({ withdrawn: true }) }));
     });
 
     test.each([mahjong, poker2, darts])("$name: 欠席でない人は確定済みの卓を直せない。申請もできない", async (kit) => {
@@ -831,8 +849,8 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       await reportAll(kit, other.id, other.playerIds, (i) => (kit === mahjong ? { points: MAHJONG_STD[i] } : { points: (4 - i) * 100 }));
       await redoOk(kit, last, matchId, "redoRequest", top(kit));
       const at = requestedAt(db, kit, matchId);
-      const inFinal = playerIds(db, kit, "F")[0];
-      await ok(kit, inFinal, "F", kit === mahjong ? { points: 25000 } : { points: 1 });
+      // 申請中は次の卓の申告を API が止めるので、古いデータ・管理者の修正で結果が入った形を直接作る
+      match(db, kit, "F").players[0].points = kit === mahjong ? 25000 : 1;
       expect(canRedo(db, kit, last, matchId)).toBe(false);
       // 承認できなくなった申請は、同卓の人の画面にも出さない
       expect(pubMatch(db, kit, loser(kit), matchId)).not.toHaveProperty("redoRequest");
@@ -845,6 +863,108 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       const again = await redo(kit, last, matchId, "redoRequest", top(kit));
       expect(again.status).toBe(409);
       expect((await again.json()).error).toBe(REDO_BLOCKED);
+    });
+
+    describe("申請の承認待ちの間は、次の卓の申告を止める", () => {
+      const WAITING = "前の卓で「来ていた」の申請を確認中です。確認が終わるまでお待ちください。";
+      const waiting = (db: Db, kit: Kit, uid: string, matchId: string) => pubMatch(db, kit, uid, matchId).waitingUpstreamRedo === true;
+
+      test.each([mahjong, poker2, darts])("$name: 申請中は次の卓の申告が 409。却下されたら申告できる", async (kit) => {
+        const { db, matchId, last } = await settleWithAbsent(kit);
+        const other = kit.tables[1];
+        await reportAll(kit, other.id, other.playerIds, (i) => (kit === mahjong ? { points: MAHJONG_STD[i] } : { points: (4 - i) * 100 }));
+        const inFinal = playerIds(db, kit, "F")[0];
+        const body = kit === mahjong ? { points: 25000 } : { points: 1 };
+        expect(waiting(db, kit, inFinal, "F")).toBe(false);
+        await redoOk(kit, last, matchId, "redoRequest", top(kit));
+        // 卓の全員（申請を見られない人も）に、待っていることだけ伝える
+        expect(waiting(db, kit, inFinal, "F")).toBe(true);
+        expect(waiting(db, kit, inFinal, matchId)).toBe(false);
+        const before = snapshot(db, kit);
+        const res = await send(kit, inFinal, "F", body);
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe(WAITING);
+        expect(snapshot(db, kit)).toBe(before);
+        await redoOk(kit, loser(kit), matchId, "redoReject", { requestedAt: requestedAt(db, kit, matchId) });
+        expect(waiting(db, kit, inFinal, "F")).toBe(false);
+        await ok(kit, inFinal, "F", body);
+      });
+
+      test.each([mahjong, poker2, darts])("$name: 承認されたら待ちは解け、次の卓に申告できる", async (kit) => {
+        const { db, matchId, last } = await settleWithAbsent(kit);
+        const other = kit.tables[1];
+        await reportAll(kit, other.id, other.playerIds, (i) => (kit === mahjong ? { points: MAHJONG_STD[i] } : { points: (4 - i) * 100 }));
+        await redoOk(kit, last, matchId, "redoRequest", top(kit));
+        expect(waiting(db, kit, playerIds(db, kit, "F")[0], "F")).toBe(true);
+        await redoOk(kit, loser(kit), matchId, "redoApprove", { requestedAt: requestedAt(db, kit, matchId) });
+        expect(match(db, kit, matchId).status).toBe("completed");
+        // 勝ち上がりが入れ替わった決勝は、もう待たない
+        expect(playerIds(db, kit, "F")).toContain(last);
+        expect(waiting(db, kit, last, "F")).toBe(false);
+        await ok(kit, last, "F", kit === mahjong ? { points: 25000 } : { points: 1 });
+      });
+
+      test("ダーツ: 全員の承認が要る申請は、1人が承認しただけではまだ待つ", async () => {
+        const db = await start(darts);
+        // x1・x2 が同点で通過（上位2名）。x3 が同じ値で戻ると3人で2枠を争うので、x1・x2 の両方の承認が要る
+        await ok(darts, "x1", "X", { points: 100 });
+        await ok(darts, "x2", "X", { points: 100 });
+        await absentOk(darts, "x1", "X", "x3");
+        await reportAll(darts, "Y", ["y1", "y2", "y3"], (i) => ({ points: (3 - i) * 100 }));
+        await redoOk(darts, "x3", "X", "redoRequest", { points: 100 });
+        const at = requestedAt(db, darts, "X");
+        await redoOk(darts, "x1", "X", "redoApprove", { requestedAt: at });
+        expect(match(db, darts, "X")).toMatchObject({ status: "completed", redoRequest: { approvedBy: ["x1"] } });
+        expect(waiting(db, darts, "y1", "F")).toBe(true);
+        const res = await send(darts, "y1", "F", { points: 1 });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe(WAITING);
+        expect((await redoOk(darts, "x2", "X", "redoApprove", { requestedAt: at })).status).toBe("tiebreak");
+        expect(waiting(db, darts, "y1", "F")).toBe(false);
+      });
+
+      test("ビリヤード: 待っている間も、欠席の取り消しは止めない（却下されたら申告できる）", async () => {
+        const db = await start(billiards);
+        // B は両者欠席（管理者）→ 欠席のまま S1 へ持ち越し。A は a2 が a1 を欠席にして確定
+        const fix = await handleAdminCsFix({ json: async () => ({ action: "editMatch", matchId: "B", absentUserIds: ["b1", "b2"] }) } as unknown as NextRequest,
+          { params: Promise.resolve({ csEventId: "cs1" }) }, billiards.rules);
+        expect(fix.status).toBe(200);
+        await absentOk(billiards, "a2", "A", "a1");
+        const carried = playerIds(db, billiards, "S1").find((id) => id !== "a2")!;
+        expect(player(db, billiards, "S1", carried)).toMatchObject({ absent: true });
+        await redoOk(billiards, "a1", "A", "redoRequest", { winner: "me" });
+        expect(waiting(db, billiards, "a2", "S1")).toBe(true);
+        const off = await absent(billiards, "a2", "S1", carried, false);
+        expect((await off.json()).error).not.toBe(WAITING);
+        expect(off.status).toBe(200);
+        expect(player(db, billiards, "S1", carried)).not.toHaveProperty("absent");
+        // 取り消しただけでは結果は入らないので、申請はまだ承認できる
+        expect(pubMatch(db, billiards, "a2", "A")).toHaveProperty("redoRequest");
+        await redoOk(billiards, "a2", "A", "redoReject", { requestedAt: requestedAt(db, billiards, "A") });
+        expect(waiting(db, billiards, "a2", "S1")).toBe(false);
+        // 却下された a1 はもう申請できない
+        expect((await redo(billiards, "a1", "A", "redoRequest", { winner: "me" })).status).toBe(409);
+        expect(canRedo(db, billiards, "a1", "A")).toBe(false);
+        await ok(billiards, "a2", "S1", { winner: "me" });
+      });
+
+      test("ビリヤード: 申請中は次の試合の勝敗の申告も、相手を欠席にする（その場で確定する）操作も 409。取り下げたら申告できる", async () => {
+        const db = await start(billiards);
+        await absentOk(billiards, "a2", "A", "a1");
+        await reportAll(billiards, "B", ["b1", "b2"], () => ({ winnerId: "b1" }));
+        await redoOk(billiards, "a1", "A", "redoRequest", { winner: "me" });
+        expect(waiting(db, billiards, "b1", "S1")).toBe(true);
+        const before = snapshot(db, billiards);
+        for (const res of [await send(billiards, "a2", "S1", { winner: "me" }), await absent(billiards, "b1", "S1", "a2")]) {
+          expect(res.status).toBe(409);
+          expect((await res.json()).error).toBe(WAITING);
+        }
+        expect(snapshot(db, billiards)).toBe(before);
+        // 申請はまだ承認できる
+        expect(pubMatch(db, billiards, "a2", "A")).toHaveProperty("redoRequest");
+        await redoOk(billiards, "a1", "A", "redoWithdraw");
+        await ok(billiards, "a2", "S1", { winner: "me" });
+      });
     });
 
     test("ポーカー: 承認した結果が同点なら卓は追加勝負に戻り、次の卓の席は空に戻る（前の通過者を残さない）", async () => {
@@ -912,6 +1032,9 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
       expect(ev(db, darts)).toMatchObject(done);
       await redoOk(darts, "y1", "F", "redoReject", { requestedAt: requestedAt(db, darts, "F") });
       expect(ev(db, darts)).toMatchObject(done);
+      // 却下された人は申請し直せない。この先（期限の確認）を続けるため、却下の記録だけ直接消す
+      expect((await redo(darts, "x2", "F", "redoRequest", { points: 20 })).status).toBe(409);
+      delete (match(db, darts, "F") as unknown as { redoRejectedIds?: string[] }).redoRejectedIds;
 
       // 当日に申請して、翌日に承認しようとしても 409
       await redoOk(darts, "x2", "F", "redoRequest", { points: 20 });
@@ -1011,7 +1134,7 @@ describe("C. 欠席: 同卓の人が「欠席」にでき、来ない人がい�
         expect(playerIds(db, billiards, "S1")).toEqual(["a2"]);
         // 相手には「誰の勝ちと申請したか」が表示名で見える
         expect(pubMatch(db, billiards, "a2", "A").redoRequest).toMatchObject({ mine: false, displayName: "a1", winnerName: "a1" });
-        await redoOk(billiards, "a2", "A", "redoReject", { requestedAt: requestedAt(db, billiards, "A") });
+        await redoOk(billiards, "a1", "A", "redoWithdraw");
         expect(snapshot(db, billiards)).toBe(frozen);
 
         expect((await redoBy(db, billiards, "a1", "A", { winner: "me" }, "a2")).status).toBe("reporting");

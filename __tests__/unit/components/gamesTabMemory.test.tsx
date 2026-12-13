@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { TextEncoder } from "util";
 import { useSessionTab } from "@/hooks/useSessionTab";
 import { GamesHub } from "@/components/games/GamesHub";
@@ -149,5 +149,123 @@ describe("種目の下タブ（ダーツで代表）", () => {
     window.history.replaceState({}, "", "/games?mjpay=e1");
     render(<DartsLeagueView />);
     expect(await screen.findByText("ダーツのCSの画面")).toBeInTheDocument();
+  });
+});
+
+describe("今日はCS（ゲーム画面の一番上）", () => {
+  // 2026-12-20 12:00 JST。本番は TZ=UTC なので、JST の暦日で比べること
+  const NOON_JST = new Date("2026-12-20T03:00:00Z");
+  const cs = (over: Record<string, unknown> = {}) => ({ event: { eventDate: "2026-12-20", status: "running", myEntry: { state: "confirmed", waitlistPosition: null }, ...over } });
+  const mockCs = (byGame: Record<string, unknown>) => {
+    global.fetch = jest.fn(async (url: string) => {
+      const game = /^\/api\/(\w+)\/cs$/.exec(String(url))?.[1];
+      const body = game ? byGame[game] ?? { event: null } : {};
+      if (body instanceof Error) throw body;
+      return { ok: true, json: async () => body };
+    }) as jest.Mock;
+  };
+  const csCalls = () => (fetch as jest.Mock).mock.calls.filter(([url]) => /\/cs$/.test(String(url))).length;
+  const openButton = (label: string) => screen.findByRole("button", { name: `${label}CSを開く` });
+  beforeEach(() => { jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }).setSystemTime(NOON_JST); });
+  afterEach(() => jest.useRealTimers());
+
+  test("今日が開催日で、自分が確定参加者なら出す。複数種目なら種目ごとに出す", async () => {
+    mockCs({ darts: cs(), poker: cs({ status: "closed" }) });
+    render(<GamesHub />);
+    expect(await screen.findByText("今日はダーツCSです")).toBeInTheDocument();
+    expect(screen.getByText("今日はポーカーCSです")).toBeInTheDocument();
+    expect(screen.queryByText("今日は麻雀CSです")).toBeNull();
+  });
+
+  test.each([
+    ["別の日", cs({ eventDate: "2026-12-21" })],
+    ["参加していない", cs({ myEntry: null })],
+    ["キャンセル待ち", cs({ myEntry: { state: "waitlisted", waitlistPosition: 1 } })],
+    ["終了した", cs({ status: "finished" })],
+    ["取得に失敗した", new Error("network")],
+  ])("%s CS は出さない", async (_name, darts) => {
+    mockCs({ darts, poker: cs() });
+    render(<GamesHub />);
+    await screen.findByText("今日はポーカーCSです");
+    expect(screen.queryByText("今日はダーツCSです")).toBeNull();
+  });
+
+  test("JST の暦日で比べる（UTC ではまだ前日の朝でも、JST の開催日なら出す）", async () => {
+    jest.setSystemTime(new Date("2026-12-19T15:30:00Z"));
+    mockCs({ darts: cs() });
+    render(<GamesHub />);
+    expect(await screen.findByText("今日はダーツCSです")).toBeInTheDocument();
+  });
+
+  test("別の種目を表示中に押すと、その種目の CS タブを開く", async () => {
+    mockCs({ darts: cs() });
+    render(<GamesHub />);
+    expect(screen.getByText("麻雀の画面")).toBeInTheDocument();
+    fireEvent.click(await openButton("ダーツ"));
+    expect(await screen.findByText("ダーツのCSの画面")).toBeInTheDocument();
+    expect(selectedTab()).toEqual(["ダーツ", "CS"]);
+    expect(sessionStorage.getItem(GAME_KEY)).toBe("darts");
+    expect(sessionStorage.getItem(DARTS_TAB_KEY)).toBe("cs");
+  });
+
+  test("その種目の別のタブを表示中に押しても、CS タブへ切り替わる", async () => {
+    sessionStorage.setItem(GAME_KEY, "darts");
+    sessionStorage.setItem(DARTS_TAB_KEY, "rules");
+    mockCs({ darts: cs() });
+    render(<GamesHub />);
+    expect(await screen.findByText("ダーツのルールの画面")).toBeInTheDocument();
+    fireEvent.click(await openButton("ダーツ"));
+    expect(await screen.findByText("ダーツのCSの画面")).toBeInTheDocument();
+    expect(selectedTab()).toEqual(["ダーツ", "CS"]);
+  });
+
+  test("もうその種目の CS タブを開いていれば、押しても画面を作り直さない（取得をやり直さない）", async () => {
+    sessionStorage.setItem(GAME_KEY, "darts");
+    sessionStorage.setItem(DARTS_TAB_KEY, "cs");
+    mockCs({ darts: cs() });
+    render(<GamesHub />);
+    expect(await screen.findByText("ダーツのCSの画面")).toBeInTheDocument();
+    const button = await openButton("ダーツ");
+    const before = mounted.filter((name) => name === "ダーツのCS").length;
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(screen.getByText("ダーツのCSの画面")).toBeInTheDocument();
+    expect(mounted.filter((name) => name === "ダーツのCS")).toHaveLength(before);
+  });
+
+  test("決済戻りのクエリが URL にある間は出さない（押すと決済の確定が走る「参加」タブを作り直してしまう）", async () => {
+    window.history.replaceState({}, "", "/games?mjpay=e1");
+    mockCs({ darts: cs() });
+    render(<GamesHub />);
+    await waitFor(() => expect(sessionStorage.getItem("swr:cs-today")).not.toBeNull());
+    await act(async () => {});
+    expect(screen.queryByText("今日はダーツCSです")).toBeNull();
+  });
+
+  test("10分以内に開き直しても取り直さない。10分を過ぎたら取り直す。保存先は swr: で始まるキー", async () => {
+    mockCs({ darts: cs() });
+    const first = render(<GamesHub />);
+    await screen.findByText("今日はダーツCSです");
+    expect(csCalls()).toBe(4);
+    expect(sessionStorage.getItem("swr:cs-today")).not.toBeNull();
+    // 他人の名前などは保存しない（種目と開催日だけ）
+    expect(JSON.parse(sessionStorage.getItem("swr:cs-today")!).data).toEqual([{ game: "darts", eventDate: "2026-12-20" }]);
+    first.unmount();
+    jest.setSystemTime(new Date(NOON_JST.getTime() + 9 * 60_000));
+    const second = render(<GamesHub />);
+    await screen.findByText("今日はダーツCSです");
+    expect(csCalls()).toBe(4);
+    second.unmount();
+    jest.setSystemTime(new Date(NOON_JST.getTime() + 11 * 60_000));
+    render(<GamesHub />);
+    await screen.findByText("今日はダーツCSです");
+    expect(csCalls()).toBe(8);
+  });
+
+  test("取得に失敗した種目があるときは覚えない（次に開いたとき取り直す）", async () => {
+    mockCs({ darts: new Error("network"), poker: cs() });
+    render(<GamesHub />);
+    await screen.findByText("今日はポーカーCSです");
+    expect(sessionStorage.getItem("swr:cs-today")).toBeNull();
   });
 });

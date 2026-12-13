@@ -20,6 +20,21 @@ export function absenteeRedoBlocked(event: Pick<MahjongCsEvent, "eventDate">, ro
   return null;
 }
 
+/** 申請の承認待ちで次の卓の申告を止めるときの案内（3系統の申告APIで共通）。 */
+export const WAITING_UPSTREAM_REDO = "前の卓で「来ていた」の申請を確認中です。確認が終わるまでお待ちください。";
+
+/**
+ * この卓へ勝ち上がりが入る前の卓（札の出どころ）に、承認待ちの「来ていた」申請があるか。
+ * ある間は、この卓の申告を止める（先に結果が入ると、申請を承認できなくなる）。
+ * もう承認できない申請（この卓に結果が入っている等）は数えない。数えると、取り下げも却下もできないままこの卓が止まり続ける。
+ * 前の卓が未確定ならこの卓の席は埋まらないので、見るのは直前の卓だけでよい。
+ */
+export function waitingUpstreamRedo(event: Pick<MahjongCsEvent, "eventDate">, rounds: MahjongCsRound[], match: MahjongCsMatch): boolean {
+  const sources = new Set((match.seats ?? []).flatMap((s) => (s?.kind === "ticket" ? [s.fromMatchId] : [])));
+  return rounds.some((r) => r.matches.some((m) => sources.has(m.matchId) && m.redoRequest != null
+    && !absenteeRedoBlocked(event, rounds, m.matchId)));
+}
+
 export type RedoAction = "redoRequest" | "redoWithdraw" | "redoApprove" | "redoReject";
 export const isRedoAction = (a: unknown): a is RedoAction =>
   a === "redoRequest" || a === "redoWithdraw" || a === "redoApprove" || a === "redoReject";
@@ -32,6 +47,8 @@ export function redoRequestBlocked(
   const me = match.players.find((p) => p.lineUserId === userId);
   if (match.status !== "completed" || !me?.absent) return "欠席で確定した卓だけ申請できます";
   if (me.absentBy === "admin") return "管理者が欠席にしたため申請できません。管理者に連絡してください";
+  // 却下された人は同じ卓に申請し直せない（申請中は次の卓の申告が止まるので、繰り返すと進行を止め続けられる）。取り下げは数えない
+  if (match.redoRejectedIds?.includes(userId)) return "この卓の申請は却下されました。管理者に連絡してください";
   if (!match.players.some((p) => !p.absent)) return "承認できる同卓の人がいません。管理者に連絡してください";
   return absenteeRedoBlocked(event, rounds, match.matchId);
 }
@@ -124,6 +141,7 @@ export function applyRedo(
   if (requestedAt !== request.requestedAt) return { status: 409, error: "申請の内容が変わりました。画面を更新してください" };
   if (action === "redoReject") {
     delete match.redoRequest;
+    match.redoRejectedIds = [...new Set([...(match.redoRejectedIds ?? []), request.lineUserId])];
     return { status: 200, request, approved: false };
   }
   // 承認は、申請のときと同じ条件を確かめ直してから（拒否するときは何も書き換えない）

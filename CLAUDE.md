@@ -514,11 +514,19 @@ UI は管理 → シーズン → 日程タブ（`GameScheduleCalendar`）の参
       - 公開DTO: 本人に `canRedo`（申請できる）、本人と承認できる人（`redoApprovers`）に `redoRequest`（`mine`・表示名・値・`requestedAt`、承認する人には自分が承認済みかの `approved`。lineUserId は出さない）。承認できなくなった申請は画面に出さない（doc には残る。管理画面に「欠席の申請中」と出る）。
         画面は本人に「来ていたことを申請する」、同卓者に申請のお知らせと「承認」「却下」（確認つき）。
       - 監査ログ `cs.absentRedoRequested`（取り下げは `meta.withdrawn`）/ `cs.absentRedoApproved` / `cs.absentRedoRejected`（actor＝操作した人・target＝申請者・meta に申請の値）。
+      - ⚠️ **申請の承認待ちの間は、その卓から勝ち上がる先の卓の申告を止める**（2026-12-13。先に次の卓へ結果が入ると申請を承認できなくなり、黙って通らなくなっていたため）。
+        判定は `waitingUpstreamRedo`（`src/lib/gameCs/absent.ts`）の1箇所で、3つの申告ルートが通常申告・追加勝負の前に呼ぶ（409 `WAITING_UPSTREAM_REDO`「前の卓で「来ていた」の申請を確認中です…」）。
+        見るのは札の出どころ（直前の卓）の `redoRequest` だけで、**もう承認できない申請（`absenteeRedoBlocked` が真）は数えない**（数えると取り下げも却下もできないまま次の卓が止まり続ける）。
+        redo 系の操作と欠席の取り消しは止めない。麻雀・点数の種目の「欠席にする」は自分の申告が先に要るので届かない。**ビリヤードの「欠席にする」はその場で卓が確定するので止める**。
+        公開DTOは未確定の卓に真偽値 `waitingUpstreamRedo` だけ（誰の申請かは出さない）。画面はその卓の申告ボタンを止めて案内を出す（席待ちの案内があるときはそちらを優先）。
+        解除は承認・却下・取り下げ、または管理者の `editMatch`。**却下された人は同じ卓に申請し直せない**（申請→却下を繰り返して次の卓を止め続ける手を塞ぐ。取り下げは出し直せる）。
     - **管理者**: `editMatch` で結果を入れた人の欠席は外れる。`absentUserIds` を付けると、その人たちは値なし・欠席のまま確定する（`absentBy: "admin"`。麻雀は合計を見ない。ビリヤードは欠席でない方が勝者・両者欠席も可）。
       管理画面は欠席の人に「誰が欠席にしたか」（同卓の人の名前・前の卓から持ち越し・管理者）を出す。利用者向けDTOには出さない。
       `editMatch` はその卓の `redoRequest`・`returnedIds`・`redoApproved` を消す（管理者の入力を正とする）。
       ⚠️ **全員欠席で自動確定した卓の手前の卓は、管理者も直せない**（自動確定した卓を「結果が入っている」とみなすため 409）。直すには「編成に戻す」しかない（記録済みの結果は消える）。
     - **優勝・表彰に欠席者は入れない**（`championId` なし・`podium` の該当は null）。表彰は「いま申告した卓」ではなく**決勝卓から**出す（欠席の連鎖で予選の操作から大会が終わることがある）。
+      画面の表彰台は、存在する順位（決勝卓の人数・ビリヤードは3位決定戦があれば3）の枠を残し、欠席で空いた位置に「該当なし」と出す（ユーザー決定・2026-12-13）。
+      表彰が出たとき、入賞した本人には表彰台の上に「優勝おめでとうございます／2位でした／3位でした」のカードを出す（`isMe` で判定。ビリヤードの3位は3位決定戦の勝者）。
     - 監査ログ `cs.playerAbsent` / `cs.playerAbsentCleared`（actor＝押した人の lineUserId・`src/lib/gameCs/absent.ts`。本人が申告して欠席を外したときも actor＝本人で残す）。公開DTOは `absent: true` だけ返す（`absentBy` は返さない）。
   - **麻雀（新方式）の着順は自動**: 申告は持ち点だけ（送られた `rank` は無視）。全員そろったら高い順に着順を付ける（`evaluateMahjongMatch`）。
     4人全員が申告して合計が100,000点でなければ確定せず、合計を `totalMismatch` で卓の全員に見せる。
@@ -526,7 +534,10 @@ UI は管理 → シーズン → 日程タブ（`GameScheduleCalendar`）の参
     選んだ着順の集合が選べる着順と一致しなければ（重なり・抜け）、**同点の全員が**次の回で選び直す（`rankConflict`。番号を詰めない）。判定はポーカー・ダーツの追加勝負と同じ `evaluateScoreMatch`（`pickRank`＝小さいほうが上）。
   - **追加勝負の回番号**: 追加ハンド・追加スロー・麻雀の着順選びは `tiebreakRound`（1始まり・必須）を付けて送る。今の回と違えば 409「画面が古くなっています。更新してください」（古い画面の値が次の回に入るのを防ぐ）。
   - 「申告を修正」は前回の値をシートに入れて開く（追加勝負は今の回の値 `tiebreakValue`）。開催日は「開催日 12月20日（土）」の形で出す。申告は開催日より前でもできる（日付では止めない）。
-  - 回帰テスト: `__tests__/unit/api/{csFullTournament,csMahjongAutoRank}.test.ts`、`__tests__/unit/lib/{csAbsentBracket,gameCsMatch}.test.ts`、`__tests__/unit/components/{csAbsentView,csMahjongReportView}.test.tsx`。
+  - **ゲーム画面の「今日はCS → 開く」**（2026-12-13）: `/games`（`GamesHub`）の最上部に、今日（JST）が自分の確定参加（キャンセル待ちは除く）CSの開催日で、終了していない種目ごとにカードを出す。
+    「開く」はその種目の下タブを `cs` にして開く（`rememberGameSubTab`。すでにその種目のCSを開いていれば何もしない）。決済戻りのクエリがある間は出さない。
+    材料は4種目の `GET /api/{game}/cs`。⚠️ **`swr:cs-today`（種目と開催日だけ）に10分キャッシュ**し、その間は取り直さない（1つでも取得に失敗したら保存しない）。終了・繰り上がりの反映は最大10分遅れる。
+  - 回帰テスト: `__tests__/unit/api/{csFullTournament,csMahjongAutoRank}.test.ts`、`__tests__/unit/lib/{csAbsentBracket,gameCsMatch,csUpstreamRedo}.test.ts`、`__tests__/unit/components/{csAbsentView,csMahjongReportView,csDayNotices,gamesTabMemory}.test.tsx`。
 - **麻雀の GET `/api/mahjong/cs` のレスポンスは `podium: null`・卓ごとの `tiebreakMine: false`・`Cache-Control: no-store` を足しただけ**（既存の項目と文言は不変）。URL・Firestore のデータの形・当日の動きは変えていない（`podium` を書かない。申告は `/api/mahjong/cs/match` で、`scoreMatch` は使わない）。
   ※ 2026-12-08 から新方式の麻雀は着順を自動で付け、同点の人が選んだ着順を `tiebreakPoints` に持つ（下の「CS当日の進行」）。旧方式（`capacity` なし）は持ち点＋着順のまま。
 - 申告の応答（`scoreMatch`）は `{ success, status, eventStatus }` だけ。**同卓者の lineUserId（`tiebreakIds`・`championId`）を利用者に返さない**（画面は `res.ok` と `status` しか見ない）。

@@ -8,7 +8,7 @@ import { getActiveSeason } from "@/lib/mahjong";
 import { ensureCsClosed } from "@/lib/mahjongCsServer";
 import { isManualCs, waitlistPosition } from "@/lib/mahjongCsEntry";
 import { ticketLabel } from "@/lib/mahjongCsBracket";
-import { absenteeRedoBlocked, redoApprovers, redoRequestBlocked } from "@/lib/gameCs/absent";
+import { absenteeRedoBlocked, redoApprovers, redoRequestBlocked, waitingUpstreamRedo } from "@/lib/gameCs/absent";
 import { cutsFor, evaluateCsMatch, evaluateMahjongMatch, legacyPoints, present, sameTieGroup, tieRankOptions } from "@/lib/gameCsMatch";
 import { legacyWinRank } from "@/lib/gameCsWinnerMatch";
 import type { GameCsRules } from "@/lib/gameCsRules";
@@ -154,6 +154,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
             ...(mahjong ? { tieRankOptions: tieRankOptions(tb!, userId) } : {}),
           } : {}),
           ...(total !== undefined ? { totalMismatch: total } : {}),
+          // 前の卓の「来ていた」申請が承認待ちで、この卓の申告を止めている（誰の申請かは出さない。真偽値だけ）
+          ...(manual && m.status !== "completed" && waitingUpstreamRedo(event, event.rounds, m) ? { waitingUpstreamRedo: true } : {}),
           // 欠席で確定した卓に、欠席にされた本人が「来ていた」と申請できるか（管理者が欠席にした人・申請がすでにある卓は不可）。本人にだけ返す
           ...(manual && !m.redoRequest && !redoRequestBlocked(event, event.rounds, m, userId) ? { canRedo: true } : {}),
           // 申請の中身。lineUserId は出さない（表示名と値だけ）。requestedAt は承認・却下に付けて送る（差し替えられた申請を承認させない）

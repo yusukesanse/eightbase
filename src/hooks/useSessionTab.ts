@@ -45,8 +45,24 @@ export function useGameCategoryTab() {
   return useSessionTab<ScoreboardGameId>("swr:ui:games:game", GAME_IDS, "mahjong", paymentReturnGame);
 }
 
+const subTabKey = (game: ScoreboardGameId) => `swr:ui:games:tab:${game}`;
+
+/**
+ * 種目の下タブを外から指定する（ゲーム画面の「今日はCS → 開く」）。
+ * 表示中の種目の画面は最初に1回しか読まないので、呼んだ側で画面を作り直すこと（GamesHub は key を変える）。
+ * 戻り値: 覚えていたタブが変わったか。
+ */
+export function rememberGameSubTab(game: ScoreboardGameId, tab: string): boolean {
+  try {
+    // もうそのタブを覚えているなら何も変わらない（呼んだ側は画面を作り直さなくてよい）
+    if (sessionStorage.getItem(subTabKey(game)) === tab) return false;
+    sessionStorage.setItem(subTabKey(game), tab);
+  } catch { /* 覚えられなければ、その種目の今のタブのまま */ }
+  return true;
+}
+
 /** 種目ごとの下タブ。その種目の決済戻りのときは、決済を確定する「参加」タブを優先する。 */
 export function useGameSubTab<T extends string>(game: ScoreboardGameId, tabs: readonly T[]) {
-  return useSessionTab<T>(`swr:ui:games:tab:${game}`, tabs, tabs[0],
+  return useSessionTab<T>(subTabKey(game), tabs, tabs[0],
     () => (paymentReturnGame() === game && (tabs as readonly string[]).includes("join") ? "join" as T : null));
 }

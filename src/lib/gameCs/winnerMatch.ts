@@ -11,7 +11,7 @@ import { isManualCs } from "@/lib/mahjongCsEntry";
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import { claimWinner, settleWinner, winnerPodium } from "@/lib/gameCsWinnerMatch";
 import { absentTargetId, markAbsent } from "@/lib/gameCsMatch";
-import { applyRedo, isRedoAction, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
+import { applyRedo, isRedoAction, waitingUpstreamRedo, WAITING_UPSTREAM_REDO, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent } from "@/types";
 
@@ -66,6 +66,11 @@ export async function handleWinnerMatchReport(req: NextRequest, rules: GameCsRul
       // 確定済み・終了済みの卓に触れるのは、欠席のやり直しの申請と承認だけ（終了した大会の決勝・3位決定戦でも）
       if (event.status === "finished" && !redoAction) return { status: 409 as const, error: "この大会は終了しています" };
       if (match.status === "completed" && !redoAction) return { status: 409 as const, error: "この卓は確定済みです" };
+      // 前の卓の「来ていた」申請が承認待ちの間は、申告を受け付けない（先に結果が入ると申請を承認できなくなる）。
+      // 相手を欠席にする操作も、この種目ではその場で卓が確定する＝結果の申告なので止める（欠席の取り消しは通す）
+      if (!redoAction && !(absentAction && body.absent === false) && waitingUpstreamRedo(event, rounds, match)) {
+        return { status: 409 as const, error: WAITING_UPSTREAM_REDO };
+      }
       if ((expectedStatus === "reporting" || expectedStatus === "disputed" || expectedStatus === "completed") && match.status !== expectedStatus) {
         return { status: 409 as const, error: "卓の状態が変わりました。画面を更新してください" };
       }

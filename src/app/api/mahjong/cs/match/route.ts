@@ -8,7 +8,7 @@ import { isManualCs } from "@/lib/mahjongCsEntry";
 import {
   absentTargetId, evaluateMahjongMatch, mahjongTotalMessage, markAbsent, present, rejoin, reportedIn, sameTieGroup, tieRankOptions, withPoints, withTiebreak,
 } from "@/lib/gameCsMatch";
-import { applyRedo, isRedoAction, withRedoValue, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
+import { applyRedo, isRedoAction, waitingUpstreamRedo, WAITING_UPSTREAM_REDO, withRedoValue, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
 import { MAHJONG_CS_RULES } from "@/lib/gameCsRules";
 import { MAHJONG_TABLE_TOTAL, type MahjongCsEvent, type MahjongCsMatch } from "@/types";
 
@@ -149,6 +149,10 @@ export async function PATCH(req: NextRequest) {
       if (redoAction && !redo) return { status: 409 as const, error: "旧形式のCSでは申請できません" };
       if (isManualCs(event) && event.status === "finished" && !redo) return { status: 409 as const, error: "この大会は終了しています" };
       if (match.status === "completed" && !redo) return { status: 400 as const, error: "この試合は確定済みです" };
+      // 前の卓の「来ていた」申請が承認待ちの間は、申告を受け付けない（先に結果が入ると申請を承認できなくなる）
+      if (isManualCs(event) && !redo && !absentAction && waitingUpstreamRedo(event, rounds, match)) {
+        return { status: 409 as const, error: WAITING_UPSTREAM_REDO };
+      }
 
       const n = match.players.length;
       const iAmIn = match.players.some((p) => p.lineUserId === userId);

@@ -57,6 +57,8 @@ interface PubCsMatch {
   rankConflict?: boolean;
   /** 欠席で確定した卓に、欠席にされた本人が「来ていた」と申請できる（次の卓に申告が入るまで）。本人にだけ返る */
   canRedo?: boolean;
+  /** 前の卓の「来ていた」申請が承認待ちで、この卓の申告を止めている */
+  waitingUpstreamRedo?: boolean;
   /** 「来ていた」申請。申請した本人（mine）と、承認できる同卓の人にだけ返る。requestedAt は承認・却下に付けて送る */
   redoRequest?: { mine: boolean; approved?: boolean; displayName: string; requestedAt: string; points?: number; winnerName?: string };
 }
@@ -280,6 +282,11 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
   // 3位決定戦（ビリヤードだけ）があれば、それも確定してから出す（銅が決まる前に表彰しない）。
   const finished = finalMatch != null && isDone(finalMatch)
     && rounds.every((r) => r.type !== "third" || r.matches.every(isDone));
+  const podium = finished && finalMatch ? podiumPlayers(event.podium, finalMatch.players) : [];
+  // 表彰に入った本人への一言。ビリヤードの3位は3位決定戦の勝者（決勝卓にいないので podium からは自分と分からない）。欠席者は表彰しない
+  const myPlace = !finished ? undefined
+    : podium.find((p) => p.isMe && p.rank != null && p.rank <= 3)?.rank
+      ?? (rounds.some((r) => r.type === "third" && r.matches.some((m) => m.players.some((p) => p.isMe && p.rank === 1 && !p.absent))) ? 3 : undefined);
   const myMatch = rounds.flatMap((r, i) => r.matches.map((m) => ({ m, r, next: nextRoundOf(rounds, i) })))
     // 欠席で確定した卓も、本人がやり直せる間は「あなたの卓」に出す
     .find(({ m }) => (!isDone(m) || m.canRedo) && m.players.some((p) => p.isMe));
@@ -326,8 +333,17 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
         </GlassCard>
       ) : (
         <>
+          {myPlace != null && (
+            <section aria-label="あなたの結果">
+              <GlassCard tone="gold" className="text-center">
+                <p className="text-[20px] font-bold text-[color:var(--eb-ink)]">{myPlace === 1 ? "優勝おめでとうございます" : `${myPlace}位でした`}</p>
+                <p className="mt-1 text-[15px] text-[color:var(--eb-ink-muted)]">{myPlace === 1 ? "あなたが優勝です。" : "入賞おめでとうございます。"}</p>
+              </GlassCard>
+            </section>
+          )}
           {finished && finalMatch && (
-            <Podium champ={champ} players={podiumPlayers(event.podium, finalMatch.players)} unit={unit} showPoints={!winner} />
+            <Podium champ={champ} players={podium} unit={unit} showPoints={!winner}
+              places={Math.max(finalMatch.players.length, rounds.some((r) => r.type === "third") ? 3 : 0)} />
           )}
 
           {inputError && !inputMatch && (
@@ -597,11 +613,13 @@ function podiumPlayers(podium: PubCsEvent["podium"], finalPlayers: PubCsPlayer[]
 }
 
 /** 表彰台（大会終了後）。1位は champion を優先し、点数は決勝卓の持ち点（ポーカーはチップ）。 */
-function Podium({ champ, players, unit, showPoints = true }: { champ: PubCsEvent["champion"]; players: PubCsPlayer[]; unit: string; showPoints?: boolean }) {
+/** places: その大会にある順位の数（決勝卓の人数。3位決定戦があれば3）。ある順位が欠席で空いたときだけ「該当なし」を出す。 */
+function Podium({ champ, players, unit, showPoints = true, places = 3 }: { champ: PubCsEvent["champion"]; players: PubCsPlayer[]; unit: string; showPoints?: boolean; places?: number }) {
   const first = players.find((p) => p.rank === 1);
   const winner = champ ?? first;
   if (!winner) return null;
-  const minor = [2, 3].map((rank) => players.find((p) => p.rank === rank));
+  const minor = [2, 3].filter((rank) => rank <= places || players.some((p) => p.rank === rank))
+    .map((rank) => players.find((p) => p.rank === rank));
   return (
     <section aria-label="表彰台" className="flex flex-col gap-3">
       <GlassCard tone="gold" className="flex flex-col items-center text-center">
@@ -612,18 +630,23 @@ function Podium({ champ, players, unit, showPoints = true }: { champ: PubCsEvent
           <div className="text-[14px] text-[color:var(--eb-ink-muted)] tabular-nums">決勝 {fmtPoints(first.points)}{unit}</div>
         )}
       </GlassCard>
-      {minor.some(Boolean) && (
-        <div className="grid grid-cols-2 gap-3">
-          {minor.map((p, i) => p && (
-            <div key={i} className="eb-glass flex flex-col items-center rounded-[20px] p-4 text-center" style={{ borderColor: MEDAL[i + 2], borderWidth: 2 }}>
-              <div className="text-[13px] font-bold" style={{ color: MEDAL[i + 2] }}>{i + 2}位</div>
-              <Avatar src={p.pictureUrl} name={p.displayName} size={44} className="mt-1" />
-              <div className="mt-1 w-full truncate text-[15px] font-bold text-[color:var(--eb-ink)]">{p.displayName}</div>
-              {showPoints && p.points != null && <div className="text-[13px] text-[color:var(--eb-ink-muted)] tabular-nums">{fmtPoints(p.points)}{unit}</div>}
-            </div>
-          ))}
-        </div>
-      )}
+      {/* 欠席などで2位・3位が空いたときも枠は残し、「該当なし」と出す（2人の決勝で3位の枠は作らない） */}
+      {minor.length > 0 && <div className="grid grid-cols-2 gap-3">
+        {minor.map((p, i) => (
+          <div key={i} className="eb-glass flex flex-col items-center rounded-[20px] p-4 text-center" style={{ borderColor: MEDAL[i + 2], borderWidth: 2 }}>
+            <div className="text-[13px] font-bold" style={{ color: MEDAL[i + 2] }}>{i + 2}位</div>
+            {p ? (
+              <>
+                <Avatar src={p.pictureUrl} name={p.displayName} size={44} className="mt-1" />
+                <div className="mt-1 w-full truncate text-[15px] font-bold text-[color:var(--eb-ink)]">{p.displayName}</div>
+                {showPoints && p.points != null && <div className="text-[13px] text-[color:var(--eb-ink-muted)] tabular-nums">{fmtPoints(p.points)}{unit}</div>}
+              </>
+            ) : (
+              <div className="mt-1 flex flex-1 items-center text-[15px] text-[color:var(--eb-ink-muted)]">該当なし</div>
+            )}
+          </div>
+        ))}
+      </div>}
     </section>
   );
 }
@@ -665,8 +688,10 @@ function MatchCard({
   const done = isDone(match);
   const pendingSeats = manual ? match.pendingSeats ?? [] : [];
   // 席が埋まった卓だけ申告できる（麻雀は4人固定、ポーカーは minSeats 以上）。旧形式は麻雀だけ申告できる。
+  // 前の卓の「来ていた」申請が承認待ちの間は申告できない（サーバーも 409。欠席の操作も一緒に止める）
+  const waitingRedo = manual && !done && match.waitingUpstreamRedo === true;
   const canReport = manual
-    ? running && match.players.length >= rules.minSeats && pendingSeats.length === 0
+    ? running && match.players.length >= rules.minSeats && pendingSeats.length === 0 && !waitingRedo
     : rules.game === "mahjong";
   const me = match.players.find((p) => p.isMe);
   const iAmIn = me != null;
@@ -762,6 +787,10 @@ function MatchCard({
             <Button variant="danger" disabled={busy} onClick={async () => { await onAbsent?.(absentAsk, true); setAbsentAsk(null); }}>欠席にする</Button>
           </div>
         </BottomSheet>
+      )}
+      {/* 席がまだ埋まっていない卓は、席待ちの案内（上の「〜を待っています」）を優先する */}
+      {waitingRedo && iAmIn && !hideReport && pendingSeats.length === 0 && (
+        <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-ink-muted)]">前の卓で「来ていた」の申請を確認中です。確認が終わるまでお待ちください。</p>
       )}
       {/* 麻雀（新方式）: 確定を止めている理由は、対象でない人にも見せる */}
       {!done && match.totalMismatch != null && (
