@@ -13,7 +13,7 @@ import { isIsoWithOffset, isManualCs, rebalanceEntries, closeEntriesIfDue, entra
 import { auditLazyClose, ensureCsClosed } from "@/lib/mahjongCsServer";
 import { validateBracket, buildRunningRounds, validAdvance } from "@/lib/mahjongCsBracket";
 import { CANVAS_COORD_LIMIT, canvasToRounds } from "@/lib/mahjongCsCanvas";
-import { fetchPriorityUserIds, leagueStanding } from "@/lib/gameCsLeague";
+import { fetchPriorityUserIds, leagueStanding, leagueStandingsMap, withLiveTiers, type LeagueStandingMap } from "@/lib/gameCsLeague";
 import { resolveProfile } from "@/lib/gameCs/entry";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent, MahjongCsEntry, MahjongCsRound, MahjongCsCanvas } from "@/types";
@@ -24,6 +24,20 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const capacityBelowPriority = (rules: GameCsRules, n: number) =>
   `定員が優先枠（${rules.tierLabels[0]}・${rules.tierLabels[1]} の ${n} 名）より少なくなっています`;
+
+/**
+ * 応答に載せる参加者の段（M1/M2/M3 等）を今のランキングで付け直す。保存はしない。
+ * 旧方式（閲覧のみ）は触らない。ランキングが読めなくても応答は止めない（保存済みの変更を失敗に見せない）。
+ */
+async function liveTiers<T extends MahjongCsEvent>(event: T, rules: GameCsRules, map?: LeagueStandingMap): Promise<T> {
+  if (!isManualCs(event)) return event;
+  try {
+    return withLiveTiers(event, map ?? await leagueStandingsMap(rules.game, event.seasonId), rules);
+  } catch (error) {
+    console.error(`[admin/${rules.game}/cs] ランキングの取得に失敗（保存値の段を返す）:`, error);
+    return event;
+  }
+}
 
 /** GET /api/admin/{game}/cs?seasonId= — CSイベント一覧（新しい順） */
 export async function handleAdminCsList(req: NextRequest, rules: GameCsRules): Promise<NextResponse> {
@@ -46,7 +60,13 @@ export async function handleAdminCsList(req: NextRequest, rules: GameCsRules): P
     // 受付締切を過ぎた新方式の CS は参加者を確定する
     const closed = await Promise.all(events.map((e) => ensureCsClosed(e, rules.collection)));
     const priorityPreviewCount = (await fetchPriorityUserIds(rules.game, seasonId)).length;
-    return NextResponse.json({ events: closed, seasonId, activeSeasonId, priorityPreviewCount });
+    // 同じシーズンなのでランキングは1回だけ読む
+    const map = closed.some(isManualCs) ? await leagueStandingsMap(rules.game, seasonId).catch((error) => {
+      console.error(`[admin/${rules.game}/cs] ランキングの取得に失敗（保存値の段を返す）:`, error);
+      return undefined;
+    }) : undefined;
+    const live = map ? await Promise.all(closed.map((e) => liveTiers(e, rules, map))) : closed;
+    return NextResponse.json({ events: live, seasonId, activeSeasonId, priorityPreviewCount });
   } catch (error) {
     console.error(`[admin/${rules.game}/cs] GET error:`, error);
     return NextResponse.json({ error: "取得に失敗しました" }, { status: 500 });
@@ -121,7 +141,7 @@ export async function handleAdminCsGet(req: NextRequest, { params }: Ctx, rules:
       return NextResponse.json({ error: "CSが見つかりません" }, { status: 404 });
     }
     const event = await ensureCsClosed({ ...(doc.data() as MahjongCsEvent), csEventId: doc.id }, rules.collection);
-    return NextResponse.json({ event });
+    return NextResponse.json({ event: await liveTiers(event, rules) });
   } catch (error) {
     console.error(`[admin/${rules.game}/cs/:id] GET error:`, error);
     return NextResponse.json({ error: "取得に失敗しました" }, { status: 500 });
@@ -387,7 +407,7 @@ export async function handleAdminCsPatch(req: NextRequest, { params }: Ctx, rule
         // 追加の phase は、遅延締切を適用したあとの状態（その状態の数え方で定員を判定したため）。
         ...(result.audit === "cs.entryAdded"
           ? { lineUserId: body.lineUserId, phase: result.event.status, before: result.addedBefore } : {}) } });
-    return NextResponse.json({ event: result.event });
+    return NextResponse.json({ event: await liveTiers(result.event, rules) });
   } catch (error) {
     console.error(`[admin/${rules.game}/cs/:id] PATCH error:`, error);
     return NextResponse.json({ error: "更新に失敗しました" }, { status: 500 });

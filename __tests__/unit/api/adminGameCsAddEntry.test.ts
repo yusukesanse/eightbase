@@ -1,7 +1,8 @@
 /** 管理者が CS に任意の利用者を参加確定として追加する（PATCH action: "addEntry"・種目共通）。定員は守り、締切と参加資格は見ない。 */
 jest.mock("@/lib/firebaseAdmin", () => ({ getDb: jest.fn() }));
 jest.mock("@/lib/adminAuth", () => ({ checkAdminAuth: jest.fn().mockResolvedValue("admin@example.com") }));
-jest.mock("@/lib/mahjong", () => ({ getActiveSeason: jest.fn() }));
+// 段と順位は本物の computeStandings（卓の結果）で求める
+jest.mock("@/lib/mahjong", () => ({ ...jest.requireActual("@/lib/mahjong"), getActiveSeason: jest.fn() }));
 jest.mock("@/lib/auditLog", () => ({ writeAuditLog: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("@/lib/env", () => ({ isProduction: jest.fn().mockReturnValue(false) }));
 jest.mock("firebase-admin/firestore", () => {
@@ -170,12 +171,15 @@ test("users に名前が無い人は authorizedUsers の名前で保存する", 
   expect(find(db, "g")).toMatchObject({ displayName: "ゲスト花子" });
 });
 
-test("確定編成に載っている人は、その段と順位で入る", async () => {
+test("今のランキングに載っている人は、その段と順位で入る（確定編成は見ない）", async () => {
   const db = useDb();
+  // 卓の結果では x は 5位（M2）。食い違う確定編成（M1・1位）は使われない
+  ["p1", "p2", "p3", "p4", "x"].forEach((id, i) => db._set("mahjongTables", `t_${id}`, { seasonId: "s1", status: "completed",
+    members: [{ lineUserId: id, displayName: id, points: 50000 - i * 1000, rank: 1 }] }));
   db._set("mahjongLeagueAssignments", "la1", { seasonId: "s1", confirmedAt: "2099-10-01T00:00:00Z",
-    entries: [{ lineUserId: "x", tier: "M2", rank: 7 }] });
+    entries: [{ lineUserId: "x", tier: "M1", rank: 1 }] });
   expect((await add("x")).status).toBe(200);
-  expect(find(db, "x")).toMatchObject({ tier: "M2", rank: 7 });
+  expect(find(db, "x")).toMatchObject({ tier: "M2", rank: 5 });
 });
 
 test("closed で追加すると entrants に入り、シードは保たれ、編成（bracket）は触らない", async () => {
@@ -252,9 +256,10 @@ test("ポーカーで通算順位のある人は、その段と順位で入る",
   expect(find(db, "x", "pokerCsEvents")).toMatchObject({ tier: "P1", rank: 1 });
 });
 
-test("ほかの action では利用者や順位を読まない（読み取りを増やさない）", async () => {
+test("ほかの action では利用者を読まない。順位は応答の段を付け直すための1回だけ読む", async () => {
   const db = useDb();
   db.reads.length = 0;
   expect((await MAHJONG_PATCH(body({ action: "removeEntry", lineUserId: "a" }), ctx())).status).toBe(200);
-  expect(db.reads).toEqual(["mahjongCsEvents"]);
+  // seasons（順位方式）と mahjongTables は応答の段の付け直し（withLiveTiers・2026-12-14）のぶん
+  expect(db.reads).toEqual(["mahjongCsEvents", "seasons", "mahjongTables"]);
 });

@@ -1,6 +1,6 @@
 jest.mock("@/lib/firebaseAdmin", () => ({ getDb: jest.fn() }));
 jest.mock("@/lib/adminAuth", () => ({ checkAdminAuth: jest.fn().mockResolvedValue("admin@example.com") }));
-jest.mock("@/lib/mahjong", () => ({ getActiveSeason: jest.fn() }));
+jest.mock("@/lib/mahjong", () => ({ getActiveSeason: jest.fn(), computeStandings: jest.fn() }));
 jest.mock("@/lib/auditLog", () => ({ writeAuditLog: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("@/lib/env", () => ({ isProduction: jest.fn().mockReturnValue(false) }));
 jest.mock("firebase-admin/firestore", () => {
@@ -11,7 +11,7 @@ jest.mock("firebase-admin/firestore", () => {
 import { writeAuditLog } from "@/lib/auditLog";
 import { getDb } from "@/lib/firebaseAdmin";
 import { checkAdminAuth } from "@/lib/adminAuth";
-import { getActiveSeason } from "@/lib/mahjong";
+import { getActiveSeason, computeStandings } from "@/lib/mahjong";
 import { FieldValue, type DocumentData } from "firebase-admin/firestore";
 import type { NextRequest } from "next/server";
 
@@ -123,6 +123,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   (checkAdminAuth as jest.Mock).mockResolvedValue("admin@example.com");
   (getActiveSeason as jest.Mock).mockResolvedValue({ seasonId: "s1" });
+  // 応答の段は今のランキングで付け直す。既定は「誰もランキングに居ない」
+  (computeStandings as jest.Mock).mockResolvedValue([]);
   (isProduction as jest.Mock).mockReturnValue(false);
 });
 
@@ -209,6 +211,29 @@ it("確定: OK なら running になり、シードが entrants に反映され�
   expect(ev.status).toBe("running");
   expect(ev.rounds[0].matches[0].players).toHaveLength(4);
   expect(ev.entrants.find((e: { lineUserId: string }) => e.lineUserId === "a").seed).toBe(true);
+});
+
+it("GET: 応答の段と順位は今のランキングで付け直し、Firestore には書かない", async () => {
+  const db = makeDb(); closedEvent(db); (getDb as jest.Mock).mockReturnValue(db);
+  // 保存値は全員 M3（確定編成が無いシーズンで参加表明した・2026-12-14 本番）
+  (computeStandings as jest.Mock).mockResolvedValue([
+    { lineUserId: "a", tier: "M1", rank: 1 }, { lineUserId: "b", tier: "M2", rank: 5 }]);
+  const res = await GET(body({}), params);
+  expect(res.status).toBe(200);
+  const { event } = await res.json();
+  expect(event.entries.map((e: Data) => [e.lineUserId, e.tier, e.rank])).toEqual([
+    ["a", "M1", 1], ["b", "M2", 5], ["c", "M3", 100000], ["d", "M3", 100000]]);
+  expect(event.entrants.slice(0, 2)).toMatchObject([{ tier: "M1", rank: 1 }, { tier: "M2", rank: 5 }]);
+  const stored = db._get("mahjongCsEvents", "cs1");
+  expect(stored.entries.every((e: Data) => e.tier === "M3" && e.rank === 100000)).toBe(true);
+  expect(stored.entrants.every((e: Data) => e.tier === undefined && e.rank === 100000)).toBe(true);
+
+  // ランキングが読めなくても応答は止めず、保存値の段で返す
+  (computeStandings as jest.Mock).mockRejectedValue(new Error("boom"));
+  jest.spyOn(console, "error").mockImplementationOnce(() => {});
+  const fallback = await GET(body({}), params);
+  expect(fallback.status).toBe(200);
+  expect((await fallback.json()).event.entries[0]).toMatchObject({ tier: "M3", rank: 100000 });
 });
 
 it("確定: 参加確定者でない人をシードにすると 400", async () => {

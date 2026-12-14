@@ -5,8 +5,9 @@ import { rankSeasonScores, type SeasonScoreLike } from "@/lib/seasonRanking";
 import { pokerTierForRank } from "@/types/poker";
 import { dartsTierForRank } from "@/types/darts";
 import { billiardsTierForRank } from "@/types/billiards";
-import { CS_RULES, type CsGame } from "@/lib/gameCsRules";
-import type { MahjongLeagueAssignment } from "@/types";
+import { computeStandings } from "@/lib/mahjong";
+import { CS_RULES, type CsGame, type GameCsRules } from "@/lib/gameCsRules";
+import type { MahjongCsEvent, MahjongLeagueAssignment } from "@/types";
 
 /** リーグの順位が無い人の順位（並びの末尾） */
 export const NON_LEAGUE_RANK = 100000;
@@ -36,13 +37,41 @@ export async function hasPlayedLeague(game: CsGame, seasonId: string, lineUserId
   return !snap.empty;
 }
 
-export async function leagueStanding(game: CsGame, seasonId: string, lineUserId: string): Promise<{ tier: string; rank: number }> {
+export type LeagueStandingMap = Map<string, { tier: string; rank: number }>;
+
+/**
+ * 今のランキング（利用者のリーグ画面と同じ計算）から全員の段と順位を求める。
+ * ponytail: 麻雀は mahjongTables、他は scores をシーズン全件読む。参加表明と管理 API だけで呼ぶ（ポーリングでは呼ばない）
+ */
+export async function leagueStandingsMap(game: CsGame, seasonId: string): Promise<LeagueStandingMap> {
   if (game === "mahjong") {
-    const mine = (await latestMahjongAssignment(seasonId))?.entries.find((e) => e.lineUserId === lineUserId);
-    return mine ? { tier: mine.tier, rank: mine.rank } : { tier: "M3", rank: NON_LEAGUE_RANK };
+    return new Map((await computeStandings(seasonId)).map((s) => [s.lineUserId, { tier: s.tier, rank: s.rank }]));
   }
-  const i = (await seasonOrder(game, seasonId)).indexOf(lineUserId);
-  return i < 0 ? { tier: CS_RULES[game].tierLabels[2], rank: NON_LEAGUE_RANK } : { tier: TIER_FOR_RANK[game](i + 1), rank: i + 1 };
+  return new Map((await seasonOrder(game, seasonId)).map((id, i) => [id, { tier: TIER_FOR_RANK[game](i + 1), rank: i + 1 }]));
+}
+
+const liveStanding = (map: LeagueStandingMap, lineUserId: string, rules: Pick<GameCsRules, "tierLabels">) =>
+  map.get(lineUserId) ?? { tier: rules.tierLabels[2], rank: NON_LEAGUE_RANK };
+
+export async function leagueStanding(game: CsGame, seasonId: string, lineUserId: string): Promise<{ tier: string; rank: number }> {
+  return liveStanding(await leagueStandingsMap(game, seasonId), lineUserId, CS_RULES[game]);
+}
+
+/**
+ * 参加者の段と順位を今のランキングで付け直した写しを返す（表示用。Firestore には書かない）。
+ * 保存値は参加表明した時点のものなので、ランキングが動くと古くなる。ダミー（demoDummy）は元の値のまま。
+ */
+export function withLiveTiers<T extends Pick<MahjongCsEvent, "entries" | "entrants">>(
+  event: T, map: LeagueStandingMap, rules: Pick<GameCsRules, "tierLabels">,
+): T {
+  const dummies = new Set((event.entries ?? []).filter((e) => e.demoDummy).map((e) => e.lineUserId));
+  const live = <P extends { lineUserId: string }>(p: P): P =>
+    dummies.has(p.lineUserId) ? p : { ...p, ...liveStanding(map, p.lineUserId, rules) };
+  return {
+    ...event,
+    ...(event.entries ? { entries: event.entries.map(live) } : {}),
+    entrants: (event.entrants ?? []).map(live),
+  };
 }
 
 export async function fetchPriorityUserIds(game: CsGame, seasonId: string): Promise<string[]> {

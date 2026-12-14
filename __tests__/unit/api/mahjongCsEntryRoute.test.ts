@@ -1,6 +1,6 @@
 jest.mock("@/lib/auth", () => ({ requireGameUser: jest.fn() }));
 jest.mock("@/lib/session", () => ({ getSessionUserId: jest.fn() }));
-jest.mock("@/lib/mahjong", () => ({ getActiveSeason: jest.fn() }));
+jest.mock("@/lib/mahjong", () => ({ getActiveSeason: jest.fn(), computeStandings: jest.fn() }));
 jest.mock("@/lib/firebaseAdmin", () => ({ getDb: jest.fn() }));
 jest.mock("@/lib/auditLog", () => ({ writeAuditLog: jest.fn().mockResolvedValue(undefined) }));
 
@@ -8,7 +8,7 @@ import { POST, DELETE } from "@/app/api/mahjong/cs/entry/route";
 import { GET } from "@/app/api/mahjong/cs/route";
 import { requireGameUser } from "@/lib/auth";
 import { getSessionUserId } from "@/lib/session";
-import { getActiveSeason } from "@/lib/mahjong";
+import { getActiveSeason, computeStandings } from "@/lib/mahjong";
 
 import { getDb } from "@/lib/firebaseAdmin";
 import type { NextRequest } from "next/server";
@@ -106,7 +106,11 @@ function seed(db: ReturnType<typeof makeDb>, over: Record<string, unknown> = {})
 const asUser = (id: string) => (requireGameUser as jest.Mock).mockResolvedValue(id);
 const req = () => ({ json: async () => ({}) } as unknown as NextRequest);
 
-beforeEach(() => { (getActiveSeason as jest.Mock).mockResolvedValue({ seasonId: SEASON }); });
+beforeEach(() => {
+  (getActiveSeason as jest.Mock).mockResolvedValue({ seasonId: SEASON });
+  // 段と順位は今のランキング（computeStandings）から。既定は「誰もランキングに居ない」
+  (computeStandings as jest.Mock).mockResolvedValue([]);
+});
 
 it("リーグ戦に一度も出ていない人は 403", async () => {
   const db = makeDb(); seed(db); (getDb as jest.Mock).mockReturnValue(db);
@@ -178,12 +182,10 @@ it("未認証の POST/DELETE/GET は 401", async () => {
   expect((await GET(req())).status).toBe(401);
 });
 
-it("参加表明は ISO 時刻と編成の tier/rank を保存し、待ち順位を返す", async () => {
+it("参加表明は ISO 時刻と今のランキングの tier/rank を保存し、待ち順位を返す", async () => {
   const db = makeDb(); seed(db); (getDb as jest.Mock).mockReturnValue(db);
-  db._set("mahjongLeagueAssignments", "asgn", {
-    seasonId: SEASON, confirmedAt: "2026-10-01T00:00:00Z",
-    entries: [{ lineUserId: "a", tier: "M2", rank: 7 }],
-  });
+  // 確定編成が無くても、卓の結果のランキングから段が付く（2026-12-14 本番で全員 M3 になった件）
+  (computeStandings as jest.Mock).mockResolvedValue([{ lineUserId: "a", tier: "M2", rank: 7 }]);
   for (const id of ["a", "b", "c"]) { asUser(id); await POST(req()); }
   const entries = db._get("mahjongCsEvents", "cs1").entries as Data[];
   expect(entries[0]).toMatchObject({ tier: "M2", rank: 7 });
