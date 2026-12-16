@@ -5,7 +5,7 @@
 import type { CsGame } from "@/lib/gameCsRules";
 
 /** 新しいCS画面を使う種目。切り替えはここだけで決める（ビリヤードは対象外）。 */
-export const CS_NEW_VIEW_GAMES: readonly CsGame[] = ["poker"];
+export const CS_NEW_VIEW_GAMES: readonly CsGame[] = ["poker", "darts"];
 
 interface ScheduleMatch { matchId: string; label: string; pendingSeats?: string[] }
 interface ScheduleRound { type: string; label: string; matches: ScheduleMatch[] }

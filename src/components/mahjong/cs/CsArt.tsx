@@ -6,6 +6,8 @@ import type { CsGame } from "@/lib/gameCsRules";
 export const GAME_COLOR: Record<CsGame, string> = { mahjong: "#2B7350", darts: "#2F373D", poker: "#7C2334", billiards: "#2F373D" };
 export const FINAL_BG = "#191817";
 export const FINAL_GOLD = "#D8A526";
+/** 試合の画面の帯の外枠（種目の色より一段濃い色）。決勝は金 */
+export const BAND_FRAME: Record<CsGame, string> = { mahjong: "#3B1119", darts: "#14181A", poker: "#3B1119", billiards: "#3B1119" };
 /** 濃い地の上に置く金の文字（#191817・種目の色のどれに置いても 4.5:1 以上） */
 export const GOLD_ON_DARK = "#F7DC92";
 
@@ -31,6 +33,28 @@ export function GameMark({ game, size = 48 }: { game: CsGame; size?: number }) {
       </svg>
     );
   }
+  if (game === "darts") {
+    // 盤: 20 の区切り（生成りと黒が交互）、外の輪と中の輪（赤と緑が交互）、まんなかの的
+    const ring = (r: number, width: number, on: string, base?: string) => (
+      <>
+        {base && <circle cx="24" cy="24" r={r} fill="none" stroke={base} strokeWidth={width} />}
+        <circle cx="24" cy="24" r={r} fill="none" stroke={on} strokeWidth={width}
+          strokeDasharray={`${(Math.PI * r) / 10} ${(Math.PI * r) / 10}`} transform="rotate(-9 24 24)" />
+      </>
+    );
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
+        <circle cx="24" cy="24" r="23.5" fill="#14181A" />
+        <circle cx="24" cy="24" r="23" fill="none" stroke="#59636B" strokeWidth="1" />
+        <circle cx="24" cy="24" r="18.5" fill="#F3EFE4" />
+        {ring(9.25, 18.5, "#14181A")}
+        {ring(17.5, 2.2, "#C8372D", "#1F8A55")}
+        {ring(10.5, 2.2, "#C8372D", "#1F8A55")}
+        <circle cx="24" cy="24" r="3.6" fill="#1F8A55" stroke="#14181A" strokeWidth=".6" />
+        <circle cx="24" cy="24" r="1.7" fill="#C8372D" />
+      </svg>
+    );
+  }
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
       <circle cx="24" cy="24" r="23" fill="#14181A" />
@@ -40,6 +64,22 @@ export function GameMark({ game, size = 48 }: { game: CsGame; size?: number }) {
       <circle cx="24" cy="24" r="10" fill="none" stroke="#23935E" strokeWidth="2.5" />
       <circle cx="24" cy="24" r="4" fill="#23935E" />
       <circle cx="24" cy="24" r="1.8" fill="#B23A24" />
+    </svg>
+  );
+}
+
+/** ダーツの矢。針は右上を向く（枠の左から 82%・上から 18% の位置が針の先）。 */
+export const DART_TIP = { x: 0.818, y: 0.182 };
+export function Dart({ size = 40 }: { size?: number }) {
+  return (
+    <svg data-cs-art="dart" width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="shrink-0 overflow-visible">
+      <g transform="rotate(-45 20 20)">
+        <path d="M30 20h8" stroke="#D9DEE1" strokeWidth="1.3" strokeLinecap="round" />
+        <rect x="17" y="18" width="13.5" height="4" rx="1.6" fill="#D8A526" stroke="#14181A" strokeWidth=".6" />
+        <path d="M20.5 18v4M23.5 18v4M26.5 18v4" stroke="#8A6A12" strokeWidth=".8" />
+        <rect x="9" y="19.1" width="8.5" height="1.8" fill="#E9E4D8" stroke="#14181A" strokeWidth=".5" />
+        <path d="M11.5 20 6 13.5H1.5L5 20l-3.5 6.5H6z" fill="#C8372D" stroke="#14181A" strokeWidth=".6" strokeLinejoin="round" />
+      </g>
     </svg>
   );
 }

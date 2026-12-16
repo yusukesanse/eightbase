@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
+import { CS_NEW_VIEW_GAMES } from "@/lib/csSchedule";
 
 // CS当日の「欠席」: 同卓の人が、来ない人を欠席にする／取り消す。画面は相手の ID を持たないので卓の中の並び位置で送る。
 const player = (name: string, isMe = false, points: number | null = null, over: Record<string, unknown> = {}) =>
@@ -40,8 +41,8 @@ test.each(["mahjong", "poker", "darts"] as const)("%s: 自分が申告済みな�
   expect(within(card).getAllByRole("button", { name: /を欠席にする$/ }).map((b) => b.getAttribute("aria-label")))
     .toEqual(["来ない人を欠席にする", "もう一人を欠席にする"]);
   fireEvent.click(within(card).getByRole("button", { name: "来ない人を欠席にする" }));
-  // 新しい画面の種目（ポーカー）は「卓」を「試合」と呼ぶ。ほかの種目は今の文言のまま
-  expect(screen.getByText(`来ない人さんを欠席にします。欠席の人はこの${game === "poker" ? "試合" : "卓"}で最下位になります`)).toBeInTheDocument();
+  // 新しい画面の種目（ポーカー・ダーツ）は「卓」を「試合」と呼ぶ。ほかの種目は今の文言のまま
+  expect(screen.getByText(`来ない人さんを欠席にします。欠席の人はこの${CS_NEW_VIEW_GAMES.includes(game) ? "試合" : "卓"}で最下位になります`)).toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalledWith(`/api/${game}/cs/match`, expect.anything());
   fireEvent.click(screen.getByRole("button", { name: "欠席にする" }));
   await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 2, absent: true, expectedStatus: "reporting" }));
@@ -320,17 +321,17 @@ describe("確定済みの卓の「来ていた」申請と承認", () => {
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoReject", requestedAt: AT }));
   });
 
-  test("今の画面の種目（ダーツ）は、お知らせと確認の文言が今までどおり（卓名そのまま・「この卓」「次の卓」「同卓の人」）", async () => {
-    mockGet(withRequest({ mine: false, displayName: "申請した人", requestedAt: AT, points: 300 }), "darts");
-    const { unmount } = render(<MahjongCsView game="darts" />);
+  test("今の画面の種目（ビリヤード）は、お知らせと確認の文言が今までどおり（卓名そのまま・「この卓」「次の卓」「同卓の人」）", async () => {
+    mockGet(withRequest({ mine: false, displayName: "申請した人", requestedAt: AT, winnerName: "申請した人" }, player("自分", true, 1, { rank: 1 })), "billiards");
+    const { unmount } = render(<MahjongCsView game="billiards" />);
     const box = await notice();
     expect(within(box).getByText("申請した人さんから「予選A卓に来ていた」と申請がありました")).toBeInTheDocument();
     fireEvent.click(within(box).getByRole("button", { name: "承認" }));
     expect(screen.getByText("申請した人さんが来ていたと認めます。この卓の結果を決め直し、次の卓へ進んだ人が入れ替わることがあります")).toBeInTheDocument();
     unmount();
-    mockGet(event([player("勝った人", false, 100, { rank: 1 }), player("自分", true, null, { rank: 2, absent: true })], {},
-      { status: "completed", redoRequest: { mine: true, displayName: "自分", requestedAt: AT, points: 300 } }), "darts");
-    render(<MahjongCsView game="darts" />);
+    mockGet(event([player("勝った人", false, 1, { rank: 1 }), player("自分", true, 0, { rank: 2, absent: true })], {},
+      { status: "completed", redoRequest: { mine: true, displayName: "自分", requestedAt: AT, winnerName: "自分" } }), "billiards");
+    render(<MahjongCsView game="billiards" />);
     expect(within(await notice()).getByText("予選A卓に来ていたことを申請中です。同卓の人の承認を待っています")).toBeInTheDocument();
   });
 

@@ -36,7 +36,8 @@ test("ダーツのリーグ画面の CS タブは共通のCS画面で /api/darts
   fireEvent.click(await screen.findByRole("tab", { name: "CS" }));
   expect(await screen.findByText("ダーツCS")).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledWith("/api/darts/cs", expect.anything());
-  expect(await screen.findByRole("button", { name: "結果を申告" })).toBeInTheDocument();
+  // 新しいCS画面（CS_NEW_VIEW_GAMES）: まだ申告していない人のボタンは「点数を入れる」
+  expect(await screen.findByRole("button", { name: "点数を入れる" })).toBeInTheDocument();
 });
 
 test("受付中は「参加する」が出て、/api/darts/cs/entry に送る", async () => {
@@ -50,7 +51,7 @@ test("受付中は「参加する」が出て、/api/darts/cs/entry に送る", 
 test("申告欄は「カウントアップの点数」で、単位は「点」。確認をはさんで /api/darts/cs/match に送る", async () => {
   mockGet(event());
   render(<MahjongCsView game="darts" />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
   expect(screen.queryByText("最終持ち点")).toBeNull();
   expect(screen.queryByText(/チップ/)).toBeNull();
   const input = screen.getByLabelText("カウントアップの点数");
@@ -109,5 +110,5 @@ test("旧形式（capacity なし）のダーツは申告ボタンを出さな�
   mockGet(event({ capacity: null, status: "running" }));
   render(<MahjongCsView game="darts" />);
   expect(await screen.findByText("ダーツCS")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "結果を申告" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /申告|入れる/ })).toBeNull();
 });

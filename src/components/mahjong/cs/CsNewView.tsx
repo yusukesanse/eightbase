@@ -7,7 +7,7 @@ import type { CsGame, GameCsRules } from "@/lib/gameCsRules";
 import { buildCsSchedule, type CsSchedule, type CsScheduleItem } from "@/lib/csSchedule";
 import { advanceText, byRank, isDone, matchOps, nextRoundOf, passCountOf, podiumSlots, type MatchOps } from "./matchOps";
 import { AbsentConfirmSheet, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints } from "./MatchParts";
-import { FINAL_BG, FINAL_GOLD, GAME_COLOR, GOLD_ON_DARK, GameMark, Laurel, Trophy } from "./CsArt";
+import { BAND_FRAME, DART_TIP, Dart, FINAL_BG, FINAL_GOLD, GAME_COLOR, GOLD_ON_DARK, GameMark, Laurel, Trophy } from "./CsArt";
 import type { PubCsEvent, PubCsMatch, PubCsPlayer, PubCsRound } from "./types";
 
 /**
@@ -348,8 +348,10 @@ function Champion({ event, rules, podium, places, myPlace }: CsNewViewProps) {
         <div className="relative flex flex-col items-center overflow-hidden rounded-[22px] px-4 pb-6 pt-6 text-center" style={{ background: `radial-gradient(circle at 50% 30%, #3A332A 0%, ${FINAL_BG} 70%)` }}>
           {/* 飾り（種目の印を散らす。読み上げない） */}
           {[["8%", "10%", 30, -18], ["84%", "14%", 26, 14], ["12%", "46%", 24, 10], ["86%", "50%", 32, -8]].map(([left, top, size, deg], i) => (
-            <span key={i} aria-hidden="true" className="absolute opacity-90" style={{ left, top, transform: `translate(-50%, 0) rotate(${deg}deg)` }}>
-              <GameMark game={rules.game} size={size as number} />
+            // ダーツは上の2つを矢にする（針が優勝者のほうを向く。下の2つは盤）
+            <span key={i} aria-hidden="true" className="absolute opacity-90"
+              style={{ left, top, transform: `translate(-50%, 0) rotate(${rules.game === "darts" && i < 2 ? [80, 190][i] : deg}deg)` }}>
+              {rules.game === "darts" && i < 2 ? <Dart size={48} /> : <GameMark game={rules.game} size={size as number} />}
             </span>
           ))}
           <Laurel size={132}>
@@ -385,8 +387,18 @@ function Champion({ event, rules, podium, places, myPlace }: CsNewViewProps) {
   );
 }
 
-/** 帯の絵（ポーカーはカードとチップ。ほかの種目は種目の印）。 */
+/** 帯の絵（ポーカーはカードとチップ、ダーツは盤と矢。ほかの種目は種目の印）。 */
 function BandArt({ game, final }: { game: CsGame; final: boolean }) {
+  if (game === "darts") {
+    // 矢は左下から、針の先が盤の中心に刺さる向き（決勝も同じ絵。枠が金になる）
+    const board = 64, left = 12, dart = 40;
+    return (
+      <span data-cs-art="darts" aria-hidden="true" className="relative block h-16 w-[84px] shrink-0">
+        <span className="absolute top-0" style={{ left }}><GameMark game="darts" size={board} /></span>
+        <span className="absolute" style={{ left: left + board / 2 - dart * DART_TIP.x, top: board / 2 - dart * DART_TIP.y }}><Dart size={dart} /></span>
+      </span>
+    );
+  }
   if (game !== "poker") return final ? <Trophy size={56} /> : <GameMark game={game} size={56} />;
   return (
     <svg width="96" height="64" viewBox="0 0 96 64" aria-hidden="true" className="shrink-0">
@@ -461,7 +473,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
       </header>
       {nextMine && <Button variant="primary" className="!whitespace-normal" onClick={nextMine.onOpen}>あなたの次の試合（{nextMine.title}）をひらく</Button>}
       {final ? <div className="overflow-hidden rounded-[24px] bg-white empty:hidden">{notices}</div> : notices}
-      <div className="rounded-[26px] p-2 shadow-[0_6px_14px_rgba(11,35,24,.2)]" style={{ background: final ? "#8A6A12" : "#3B1119" }}>
+      <div className="rounded-[26px] p-2 shadow-[0_6px_14px_rgba(11,35,24,.2)]" style={{ background: final ? "#8A6A12" : BAND_FRAME[game] }}>
         <div className="rounded-[19px] border border-white/25 px-4 py-4 text-white" style={{ background: final ? FINAL_BG : GAME_COLOR[game] }}>
           <div className="flex items-center gap-3">
             <BandArt game={game} final={final} />
