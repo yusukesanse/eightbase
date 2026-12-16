@@ -154,7 +154,9 @@ test("申告済みの人には自分の前回の値がDTOで返る（「申告�
 
 test.each([25000, 0, 100000, 26000, 24000, -1200, 33300])("デモの補完: 自分が %i 点でも止まらず、4人とも別の値で合計100,000点になる", async (points) => {
   const db = seed();
-  db._set("mahjongCsEvents", "cs1", { ...db._get("mahjongCsEvents", "cs1"), demoDummy: true });
+  // 補完されるのはダミー（entries の demoDummy）だけ。同卓の b・c・d をダミーにする
+  db._set("mahjongCsEvents", "cs1", { ...db._get("mahjongCsEvents", "cs1"), demoDummy: true,
+    entries: ["b", "c", "d"].map((lineUserId) => ({ lineUserId, demoDummy: true })) });
   const res = await send("a", { points });
   expect(await res.json()).toMatchObject({ completed: true });
   const pts = match(db).players.map((p) => p.points as number);

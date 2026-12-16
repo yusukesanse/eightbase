@@ -335,7 +335,10 @@ it("予選完了前の4人未満の決勝卓は参加者判定より先に409", 
 
 it("デモのautoでA卓が確定すると上位2人が決勝卓へ進む", async () => {
   const db = makeDb(); seed(db); (getDb as jest.Mock).mockReturnValue(db);
-  db._set("mahjongCsEvents", "cs1", { ...db._get("mahjongCsEvents", "cs1"), demoDummy: true });
+  // auto で進められるのは全員ダミー（entries の demoDummy）の卓だけ
+  const cur = db._get("mahjongCsEvents", "cs1");
+  db._set("mahjongCsEvents", "cs1", { ...cur, demoDummy: true,
+    entries: cur.rounds[0].matches[0].players.map((p: MahjongCsMatchPlayer) => ({ lineUserId: p.lineUserId, demoDummy: true })) });
   (requireGameUser as jest.Mock).mockResolvedValue("demo-operator");
   const res = await PATCH({ json: async () => ({ csEventId: "cs1", matchId: "A", auto: true }) } as unknown as NextRequest);
   expect(res.status).toBe(200);

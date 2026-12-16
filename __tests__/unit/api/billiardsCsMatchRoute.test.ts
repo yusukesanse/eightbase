@@ -156,7 +156,8 @@ test("expectedStatus が今の卓の状態と違えば 409 で保存しない", 
 test("デモの自動進行（auto）はデモCSの本番以外だけ。席順の先頭を勝者にして確定する", async () => {
   const db = makeCsDb(); seed(db); (getDb as jest.Mock).mockReturnValue(db);
   expect((await send("x", { matchId: "S1", auto: true })).status).toBe(403);
-  seed(db, { demoDummy: true });
+  // auto で進められるのは全員ダミー（entries の demoDummy）の卓だけ。S2 は実在の人の卓のままにする（続けて確定させない）
+  seed(db, { demoDummy: true, entries: ["a", "b"].map((lineUserId) => ({ lineUserId, demoDummy: true })) });
   expect((await send("x", { matchId: "S1", auto: true })).status).toBe(200);
   expect(match(db, "F").players.map((p) => p.lineUserId)).toEqual(["a"]);
   (isProduction as jest.Mock).mockReturnValue(true);

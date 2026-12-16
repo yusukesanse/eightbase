@@ -12,6 +12,7 @@ import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import { claimWinner, settleWinner, winnerPodium } from "@/lib/gameCsWinnerMatch";
 import { absentTargetId, markAbsent } from "@/lib/gameCsMatch";
 import { applyRedo, isRedoAction, waitingUpstreamRedo, WAITING_UPSTREAM_REDO, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
+import { autoPlayers, dummyIds, hasRealPlayer, fillDummyReports, settleDummyMatches } from "@/lib/gameCs/demoFill";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent } from "@/types";
 
@@ -74,6 +75,7 @@ export async function handleWinnerMatchReport(req: NextRequest, rules: GameCsRul
       if ((expectedStatus === "reporting" || expectedStatus === "disputed" || expectedStatus === "completed") && match.status !== expectedStatus) {
         return { status: 409 as const, error: "卓の状態が変わりました。画面を更新してください" };
       }
+      const isDemo = !!event.demoDummy && !isProduction();
       const resolveWinner = () => (side === "me" ? userId
         : side === "opponent" ? match.players.find((p) => p.lineUserId !== userId)?.lineUserId
         : winnerIdIn as string);
@@ -99,9 +101,10 @@ export async function handleWinnerMatchReport(req: NextRequest, rules: GameCsRul
         if (!claimed.ok) return { status: 409 as const, error: "申請の内容が正しくありません。却下してください" };
         round.matches[mi] = claimed.match;
       } else if (auto) {
-        // DEV-ONLY: デモの全ダミー卓を、席順の先頭を勝者にして確定する
-        if (!(event.demoDummy && !isProduction())) return { status: 403 as const, error: "この操作はデモCSでのみ利用できます" };
-        round.matches[mi] = { ...match, status: "completed", players: settleWinner(match.players, match.players[0].lineUserId) };
+        // DEV-ONLY: デモの全ダミー卓を、席順の先頭（欠席でない人）を勝者にして確定する
+        if (!isDemo) return { status: 403 as const, error: "この操作はデモCSでのみ利用できます" };
+        if (hasRealPlayer(event, match.players)) return { status: 409 as const, error: "実在の参加者がいる卓は自動で進められません" };
+        round.matches[mi] = { ...match, status: "completed", players: autoPlayers(rules.game, match.players) };
       } else {
         // 自己申告: 同卓者であること必須（他人の卓は操作不可）。
         if (!match.players.some((p) => p.lineUserId === userId)) {
@@ -131,12 +134,16 @@ export async function handleWinnerMatchReport(req: NextRequest, rules: GameCsRul
         }
       }
 
+      // DEV-ONLY デモ補完: 相手がダミーなら、申告した人と同じ勝者をダミーの申告として入れる
+      if (isDemo) round.matches[mi] = fillDummyReports(rules.game, round.matches[mi], dummyIds(event));
       const matchStatus = round.matches[mi].status;
       let status: MahjongCsEvent["status"] = event.status; // 上の絞り込みで "running" に狭まるのを戻す
       let nextRounds = rounds;
       const extra: Partial<MahjongCsEvent> = {};
       if (matchStatus === "completed") {
-        const done = afterMatchCompleted(event, rounds, matchId);
+        let done = afterMatchCompleted(event, rounds, matchId);
+        // DEV-ONLY: 席のそろった全員ダミーの卓を続けて確定する
+        if (isDemo) done = settleDummyMatches(rules.game, event, done);
         nextRounds = done.rounds;
         status = done.status;
         // 表彰は確定した卓ではなく rounds 全体から（3位決定戦が最後に確定することがある）

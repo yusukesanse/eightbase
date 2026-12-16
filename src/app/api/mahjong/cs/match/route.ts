@@ -9,6 +9,7 @@ import {
   absentTargetId, evaluateMahjongMatch, mahjongTotalMessage, markAbsent, present, rejoin, reportedIn, sameTieGroup, tieRankOptions, withPoints, withTiebreak,
 } from "@/lib/gameCsMatch";
 import { applyRedo, isRedoAction, waitingUpstreamRedo, WAITING_UPSTREAM_REDO, withRedoValue, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
+import { autoPlayers, dummyIds, hasRealPlayer, fillDummyReports, settleDummyMatches } from "@/lib/gameCs/demoFill";
 import { MAHJONG_CS_RULES } from "@/lib/gameCsRules";
 import { MAHJONG_TABLE_TOTAL, type MahjongCsEvent, type MahjongCsMatch } from "@/types";
 
@@ -24,20 +25,11 @@ export const dynamic = "force-dynamic";
  * 旧方式: 今までどおり点数＋順位を送り、同卓の全員が揃い整合すれば確定。
  * 新方式は上位advanceCount人が次ラウンドの札の席へ進出。旧方式は1着のみ進出。
  * - 本番/実イベント: 各自が自分の結果のみ入力。全員揃うまで status=reporting。
- * - デモ（非本番＋demoDummy）: 同卓ダミーを自動補完して即成立。全ダミー卓は auto で自動確定。
+ * - デモ（非本番＋demoDummy）: 実在の人が申告し終えたら同卓ダミーを自動補完。卓が確定すると全ダミー卓も続けて確定する（src/lib/gameCs/demoFill.ts）。
  * 並行申告の取りこぼしを防ぐため transaction 内で更新する。
  *
  * body: { csEventId, matchId, points?, rank?（旧方式だけ）, tieRank?, tiebreakRound?, expectedStatus?, auto? }
  */
-
-// 順位→持ち点の標準配分（人数別）。4人卓は合計100,000点。
-const STD: Record<number, number[]> = {
-  1: [40000],
-  2: [40000, 30000],
-  3: [40000, 30000, 20000],
-  4: [40000, 30000, 20000, 10000],
-};
-const std = (n: number, rank: number) => (STD[n] ?? STD[4])[rank - 1] ?? 0;
 
 /**
  * 新方式の自己申告を卓に入れる（判定はこのあと evaluateMahjongMatch）。拒否するときだけ応答を返す。
@@ -48,7 +40,7 @@ const std = (n: number, rank: number) => (STD[n] ?? STD[4])[rank - 1] ?? 0;
  * - 着順を選ばずに欠席にされた人（持ち点のある欠席者）: 持ち点は書き直させない。着順を選べば欠席が外れる。
  */
 function applyManualReport(
-  match: MahjongCsMatch, userId: string, body: { points?: unknown; tieRank?: unknown; tiebreakRound?: unknown } | null, isDemo: boolean,
+  match: MahjongCsMatch, userId: string, body: { points?: unknown; tieRank?: unknown; tiebreakRound?: unknown } | null,
 ): { status: 400 | 409; error: string } | null {
   const me = match.players.find((p) => p.lineUserId === userId);
   // 着順選びの途中の、持ち点のある欠席者は、欠席を外したうえで着順を選ぶ人として扱う
@@ -71,19 +63,6 @@ function applyManualReport(
   }
   // 書き直したら、その人が前に選んだ着順は残さない。欠席から復帰した人がいれば、着順選びは全員やり直す
   match.players = absent ? rejoin(match.players, userId, points) : match.players.map((p) => (p.lineUserId === userId ? withPoints(p, points) : p));
-  if (isDemo && match.players.length === 4) {
-    // DEV-ONLY デモ補完: 自分の申告値はそのまま、同卓のダミーへ残りを重ならないよう配る（合計100,000）。
-    // 3人の値は d を変えると全部動く。自分の値と重なる d は高々3つなので、5通り試せば必ず見つかる（必ず終わる）
-    const rest = MAHJONG_TABLE_TOTAL - points;
-    const base = Math.floor(rest / 300) * 100;
-    for (let d = 1000; d <= 1400; d += 100) {
-      const others = [base + 2 * d, base + d, rest - 2 * base - 3 * d];
-      if (others.includes(points)) continue;
-      let i = 0;
-      match.players = match.players.map((p) => (p.lineUserId === userId ? p : { ...p, points: others[i++] }));
-      break;
-    }
-  }
   return null;
 }
 
@@ -184,7 +163,9 @@ export async function PATCH(req: NextRequest) {
       } else if (auto) {
         // DEV-ONLY: デモの全ダミー卓を自動確定（並び順に順位・標準点）。
         if (!isDemo) return { status: 403 as const, error: "この操作はデモCSでのみ利用できます" };
-        match.players = match.players.map((p, i) => ({ ...p, rank: i + 1, points: std(n, i + 1) }));
+        // 新方式だけ: 実在の人の結果を上書きしない（旧方式は entries が無くダミーの印が付かないので今までどおり）
+        if (manual && hasRealPlayer(event, match.players)) return { status: 409 as const, error: "実在の参加者がいる卓は自動で進められません" };
+        match.players = autoPlayers("mahjong", match.players);
       } else if (manual) {
         if (!iAmIn) return { status: 403 as const, error: "自分が参加していない卓は申告できません" };
         if (absentAction) {
@@ -196,7 +177,7 @@ export async function PATCH(req: NextRequest) {
           match.players = marked.players;
         } else {
           selfReturn = match.players.some((p) => p.lineUserId === userId && p.absent);
-          const rejected = applyManualReport(match, userId, body, isDemo);
+          const rejected = applyManualReport(match, userId, body);
           if (rejected) return rejected;
           // 欠席から申告で戻った人は、この卓でほかの人を欠席にできない
           if (selfReturn) match.returnedIds = [...(match.returnedIds ?? []), userId];
@@ -246,6 +227,8 @@ export async function PATCH(req: NextRequest) {
       let allReported: boolean;
       let v: { ok: boolean; error?: string };
       if (manual) {
+        // DEV-ONLY デモ補完: 実在の人が全員申告し終えたら、同卓の未申告のダミーへ残りを配る（実在の人の値は変えない）
+        if (isDemo) match.players = fillDummyReports("mahjong", match, dummyIds(event)).players;
         // 新方式: 着順を持ち点から付ける。同点は tiebreak（同点の人が着順を選ぶ）
         const ev = evaluateMahjongMatch(match.players);
         match.players = ev.players;
@@ -262,7 +245,9 @@ export async function PATCH(req: NextRequest) {
       let status = event.status;
       if (isManualCs(event)) {
         if (v.ok) {
-          const completed = afterMatchCompleted(event, rounds, matchId);
+          let completed = afterMatchCompleted(event, rounds, matchId);
+          // DEV-ONLY: 席のそろった全員ダミーの卓を続けて確定する
+          if (isDemo) completed = settleDummyMatches("mahjong", event, completed);
           rounds = completed.rounds;
           status = completed.status;
           if (status === "finished") championId = completed.championId;
