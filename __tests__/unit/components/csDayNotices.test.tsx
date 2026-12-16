@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
 
 // CS当日のお知らせ: 前の卓の「来ていた」申請を待つ間は申告できない／表彰に入った本人への一言／表彰台の空き位置は「該当なし」。
@@ -40,7 +40,7 @@ describe("前の卓の申請を待っている卓", () => {
     mockGet(event(rounds(false, [player("自分", true), player("相手1"), player("相手2")])), "poker");
     render(<MahjongCsView game="poker" />);
     const card = await screen.findByRole("region", { name: "あなたの卓" });
-    expect(within(card).getByRole("button", { name: "結果を申告" })).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "チップを入れる" })).toBeInTheDocument();
     expect(screen.queryByText(WAITING)).toBeNull();
   });
 
@@ -49,7 +49,12 @@ describe("前の卓の申請を待っている卓", () => {
       match("決勝", [player("自分", true), player("相手1")], { waitingUpstreamRedo: true, pendingSeats: ["予選B卓 1位"] })] }]), "poker");
     render(<MahjongCsView game="poker" />);
     const card = await screen.findByRole("region", { name: "あなたの卓" });
-    expect(within(card).getByText("予選B卓の1位を待っています")).toBeInTheDocument();
+    expect(within(card).getByText("決勝に進みました。相手が決まるのを待っています")).toBeInTheDocument();
+    expect(screen.queryByText(WAITING)).toBeNull();
+    expect(screen.queryByRole("button", { name: /申告|欠席/ })).toBeNull();
+    // 誰を待っているかは試合の画面に出す
+    fireEvent.click(within(card).getByRole("button", { name: "試合をひらく" }));
+    expect(within(screen.getByRole("region", { name: "試合" })).getByText("予選B卓の1位を待っています")).toBeInTheDocument();
     expect(screen.queryByText(WAITING)).toBeNull();
     expect(screen.queryByRole("button", { name: /申告|欠席/ })).toBeNull();
   });
@@ -57,7 +62,8 @@ describe("前の卓の申請を待っている卓", () => {
   test("自分の卓でなければ案内は出さない", async () => {
     mockGet(event(rounds(true, [player("他人1"), player("他人2"), player("他人3")])), "poker");
     render(<MahjongCsView game="poker" />);
-    expect(await screen.findByText("決勝卓")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /^決勝（.*）をひらく$/ }));
+    expect(screen.getByRole("region", { name: "試合" })).toBeInTheDocument();
     expect(screen.queryByText(WAITING)).toBeNull();
   });
 });

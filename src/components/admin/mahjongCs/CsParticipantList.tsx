@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { rebalanceEntries, waitlistPosition } from "@/lib/mahjongCsEntry";
 import { kanaIncludes } from "@/lib/kana";
 import type { MahjongCsEntry, MahjongCsEvent } from "@/types/mahjong";
@@ -39,6 +40,66 @@ export default function CsParticipantList({ event, onChanged, onError, disabled 
   const [filter, setFilter] = useState("すべて");
   const [removeEntry, setRemoveEntry] = useState<MahjongCsEntry | null>(null);
   const [removing, setRemoving] = useState(false);
+  const restoreRemoveFocus = useRef(false);
+  const removeTrigger = useRef<HTMLButtonElement | null>(null);
+  const removeDialog = useRef<HTMLDivElement | null>(null);
+  const cancelRemove = useRef<HTMLButtonElement | null>(null);
+  const [removePosition, setRemovePosition] = useState({ top: 0, left: 0 });
+
+  function closeRemove(restoreFocus = true) {
+    restoreRemoveFocus.current = restoreFocus;
+    setRemoveEntry(null);
+  }
+
+  useLayoutEffect(() => {
+    if (!removeEntry) return;
+    const position = () => {
+      const trigger = removeTrigger.current;
+      const dialog = removeDialog.current;
+      if (!trigger?.isConnected || !dialog) return;
+      const rect = trigger.getBoundingClientRect();
+      const height = dialog.getBoundingClientRect().height;
+      const width = dialog.getBoundingClientRect().width;
+      const top = rect.bottom + 8 + height <= window.innerHeight - 8
+        ? rect.bottom + 8 : rect.top - height - 8;
+      setRemovePosition({
+        top: Math.max(8, Math.min(top, window.innerHeight - height - 8)),
+        left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+      });
+    };
+    position();
+    cancelRemove.current?.focus({ preventScroll: true });
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+    };
+  }, [removeEntry]);
+
+  useEffect(() => {
+    if (!removeEntry) return;
+    const outside = (e: PointerEvent) => {
+      if (!removing && !removeDialog.current?.contains(e.target as Node)
+        && e.target !== removeTrigger.current) closeRemove(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !removing) {
+        e.preventDefault();
+        closeRemove();
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [removeEntry, removing]);
+
+  useEffect(() => {
+    setRemoveEntry(null);
+  }, [event.csEventId, event.entries, filter]);
   // 管理者による追加（締切・参加資格は見ないが、定員は守る）。候補は開いたときに1回だけ読む。
   const [addOpen, setAddOpen] = useState(false);
   const [addQuery, setAddQuery] = useState("");
@@ -47,6 +108,12 @@ export default function CsParticipantList({ event, onChanged, onError, disabled 
   const [addTarget, setAddTarget] = useState<Candidate | null>(null);
   const [adding, setAdding] = useState(false);
   const busy = disabled || removing || adding;
+  useLayoutEffect(() => {
+    if (!removeEntry && !busy && restoreRemoveFocus.current) {
+      restoreRemoveFocus.current = false;
+      if (removeTrigger.current?.isConnected) removeTrigger.current.focus();
+    }
+  }, [removeEntry, busy]);
   const entries = [...(event.entries ?? [])].sort(
     (a, b) => Date.parse(a.enteredAt) - Date.parse(b.enteredAt) || a.lineUserId.localeCompare(b.lineUserId),
   );
@@ -97,11 +164,11 @@ export default function CsParticipantList({ event, onChanged, onError, disabled 
   }
 
   async function remove() {
-    if (!removeEntry) return;
+    if (!removeEntry || busy) return;
     setRemoving(true);
     await patchEntry("removeEntry", removeEntry.lineUserId);
     setRemoving(false);
-    setRemoveEntry(null);
+    closeRemove();
   }
 
   async function add() {
@@ -134,26 +201,26 @@ export default function CsParticipantList({ event, onChanged, onError, disabled 
 
   return (
     <section className="space-y-4 min-w-0 text-[#231714]">
-      {removeEntry && (
-        <div className="rounded-xl border border-orange-200 bg-orange-50 p-4 space-y-3">
-          <p className="text-xs">{removeEntry.displayName}さんを参加者から外しますか？</p>
+      {removeEntry && createPortal(
+        <div
+          ref={removeDialog}
+          role="dialog"
+          aria-label="参加者の取り消し確認"
+          aria-describedby="cs-remove-description"
+          className="fixed z-50 w-80 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-xl border border-orange-200 bg-orange-50 p-4 space-y-3 shadow-lg text-[#231714]"
+          style={removePosition}
+        >
+          <p id="cs-remove-description" className="text-xs break-words">{removeEntry.displayName}さんを参加者から外しますか？</p>
           <div className="flex gap-2">
-            <button
-              disabled={busy}
-              className={csPrimary}
-              onClick={remove}
-            >
+            <button disabled={busy} className={csPrimary} onClick={remove}>
               外す
             </button>
-            <button
-              disabled={busy}
-              className={csButton}
-              onClick={() => setRemoveEntry(null)}
-            >
+            <button ref={cancelRemove} disabled={busy} className={csButton} onClick={() => closeRemove()}>
               キャンセル
             </button>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
       <div className="flex items-center gap-2">
         <button className={csButton} aria-expanded={addOpen && canOpen} disabled={busy || !canOpen} onClick={toggleAdd}>
@@ -280,7 +347,12 @@ export default function CsParticipantList({ event, onChanged, onError, disabled 
                       disabled={busy}
                       className={csButton}
                       aria-label={`${entry.displayName}さんを外す`}
-                      onClick={() => setRemoveEntry(entry)}
+                      aria-haspopup="dialog"
+                      aria-expanded={removeEntry?.lineUserId === entry.lineUserId}
+                      onClick={(e) => {
+                        removeTrigger.current = e.currentTarget;
+                        setRemoveEntry(entry);
+                      }}
                     >
                       外す
                     </button>

@@ -19,7 +19,16 @@ const mockGet = (ev: unknown, game: string) => {
   global.fetch = jest.fn(async (url: string) => ({ ok: true, json: async () =>
     url === `/api/${game}/cs` ? { event: ev, entered: true } : { success: true } })) as jest.Mock;
 };
-const myTable = () => screen.findByRole("region", { name: "あなたの卓" });
+// 新しい画面の種目（CS_NEW_VIEW_GAMES）は、選手の行と欠席の操作が試合の画面にある。「あなたの卓」から試合をひらいて、その画面を返す
+const myTable = async () => {
+  const opened = screen.queryByRole("region", { name: "試合" });
+  if (opened) return opened;
+  const card = await screen.findByRole("region", { name: "あなたの卓" });
+  const open = within(card).queryByRole("button", { name: "試合をひらく" });
+  if (!open) return card;
+  fireEvent.click(open);
+  return screen.getByRole("region", { name: "試合" });
+};
 const sentBody = () => JSON.parse((fetch as jest.Mock).mock.calls.find(([url]) => String(url).endsWith("/cs/match"))![1].body);
 
 afterEach(() => jest.restoreAllMocks());
@@ -41,7 +50,7 @@ test("自分が未申告のあいだは「欠席にする」を出さない（�
   mockGet(event([player("自分", true), player("相手1"), player("相手2")]), "poker");
   render(<MahjongCsView game="poker" />);
   const card = await myTable();
-  expect(within(card).getByRole("button", { name: "結果を申告" })).toBeInTheDocument();
+  expect(within(card).getByRole("button", { name: "チップを入れる" })).toBeInTheDocument();
   expect(within(card).queryByRole("button", { name: /欠席/ })).toBeNull();
 });
 
@@ -69,6 +78,25 @@ test("自分の卓でなければ欠席のボタンは出ない（欠席の表�
   render(<MahjongCsView game="poker" />);
   expect(await screen.findByText("欠席")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /欠席/ })).toBeNull();
+});
+
+test("新しい画面（ポーカー）: 試合の画面は自分を一番上に出すが、欠席にする相手は卓の元の並び位置で送り、確認にもその人の名前が出る", async () => {
+  mockGet(event([player("一番目"), player("来ない人"), player("自分", true, 100), player("もう一人", false, 300)]), "poker");
+  render(<MahjongCsView game="poker" />);
+  const table = await myTable();
+  expect([...table.querySelectorAll("[data-cs-row]")].map((row) => row.textContent)).toEqual([
+    expect.stringContaining("自分"), expect.stringContaining("一番目"), expect.stringContaining("来ない人"), expect.stringContaining("もう一人")]);
+  fireEvent.click(within(table).getByRole("button", { name: "来ない人を欠席にする" }));
+  expect(screen.getByText("来ない人さんを欠席にします。欠席の人はこの卓で最下位になります")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "欠席にする" }));
+  await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 1, absent: true, expectedStatus: "reporting" }));
+});
+
+test("新しい画面（ポーカー）: 「取り消す」も卓の元の並び位置で送る", async () => {
+  mockGet(event([player("一番目", false, 200), player("来ない人", false, null, { absent: true }), player("自分", true, 100)]), "poker");
+  render(<MahjongCsView game="poker" />);
+  fireEvent.click(within(await myTable()).getByRole("button", { name: "来ない人の欠席を取り消す" }));
+  await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 1, absent: false, expectedStatus: "reporting" }));
 });
 
 describe("ビリヤード", () => {

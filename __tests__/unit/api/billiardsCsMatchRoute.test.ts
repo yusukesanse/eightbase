@@ -240,3 +240,20 @@ describe("公開DTO（lineUserId は出さない）", () => {
       ["semi", "準決勝", []], ["third", "3位決定戦", ["T"]], ["final", "決勝", ["F"]]]);
   });
 });
+
+
+test("公開DTOは同名別人に別の大会内匿名キーを付け、同一人は勝ち上がり後も一致する", () => {
+  const db = makeCsDb(); seed(db);
+  const raw = { ...ev(db), csEventId: "cs1" };
+  raw.entrants.forEach((p) => { p.displayName = "同名"; });
+  raw.rounds[0].matches[0].players.forEach((p) => { p.displayName = "同名"; });
+  raw.rounds[2].matches[0].players = [raw.rounds[0].matches[0].players[0]];
+  const dto = toPublicCs(raw, "a", BILLIARDS_CS_RULES);
+  const [a, b] = dto.rounds[0].matches[0].players;
+  expect(a.playerKey).toMatch(/^player-\d+$/);
+  expect(a.playerKey).not.toBe(b.playerKey);
+  expect(dto.entrants[0].playerKey).toBe(a.playerKey);
+  expect(dto.rounds[2].matches[0].players[0].playerKey).toBe(a.playerKey);
+  expect(JSON.stringify(dto)).not.toContain("lineUserId");
+  expect(dto.rounds[0].matches[0].players.some((p) => p.playerKey === "a" || p.playerKey === "b")).toBe(false);
+});
