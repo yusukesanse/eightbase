@@ -48,6 +48,11 @@ const S: Record<string, unknown> = {
     m("f", "決勝卓", [p("渡辺", 31000, 1), p("田中", 22000, 2), p("鈴木", 9000, 3), p("中村", null, 4, { absent: true })], { status: "completed", advanceCount: 3 }),
     { status: "finished", champion: { displayName: "渡辺", pictureUrl: "" }, podium: { gold: { displayName: "渡辺" }, silver: { displayName: "田中" }, bronze: { displayName: "鈴木" } } }),
 };
+// 2回目の取得から返す状態（試合をひらいたまま確定する流れの確認用）。s=advance: 第1試合に申告ずみ → 確定して決勝へ
+S.advance = S.mid;
+const NEXT: Record<string, unknown> = {
+  advance: ev(doneA, doneB, m("f", "決勝卓", [p("田中"), p("山田 太郎"), p("渡辺"), p("中村")], { advanceCount: 3 })),
+};
 
 export default function Page() {
   // 本番では出さない（develop 専用の検証ツールと同じガード）
@@ -55,13 +60,15 @@ export default function Page() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const q = new URLSearchParams(location.search);
-    const data = S[q.get("s") ?? "start"];
+    const key = q.get("s") ?? "start";
+    let gets = 0;
     const originalFetch = window.fetch;
     const sampleFetch: typeof fetch = async (input, init) => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
       const method = (init?.method ?? (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET")).toUpperCase();
       const sameOrigin = url.origin === location.origin;
       if (sameOrigin && url.pathname === "/api/poker/cs" && method === "GET") {
+        const data = gets++ > 0 && NEXT[key] ? NEXT[key] : S[key];
         return new Response(JSON.stringify({ event: data, entered: true }), { status: 200 });
       }
       if (sameOrigin && url.pathname === "/api/poker/cs/entry" && ["POST", "DELETE"].includes(method)) {

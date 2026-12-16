@@ -199,7 +199,7 @@ describe("試合の画面", () => {
     const f = match("f", "決勝卓", [p("自分"), p("田中")], { advanceCount: 3, pendingSeats: ["準決勝B卓 1位"], waitingUpstreamRedo: true });
     mockGet(event(bracket(a, match("b", "準決勝B卓", B), f)));
     render(<MahjongCsView game="poker" />);
-    expect(within(await screen.findByRole("region", { name: "欠席の申請" })).getByText("来た人さんから「準決勝A卓に来ていた」と申請がありました")).toBeInTheDocument();
+    expect(within(await screen.findByRole("region", { name: "欠席の申請" })).getByText("来た人さんから「第1試合に来ていた」と申請がありました")).toBeInTheDocument();
     fireEvent.click(tile(/^第2試合/));
     const notice = within(matchScreen()).getByRole("region", { name: "欠席の申請" });
     expect(within(notice).getByText("申請のチップ: 900チップ")).toBeInTheDocument();
@@ -316,4 +316,150 @@ test.each([true, false])("同名・写真なしの別人を選手一覧に残す
   render(<MahjongCsView game="poker" />);
   fireEvent.click(await screen.findByRole("tab", { name: "選手 3" }));
   expect(screen.getAllByText("同名")).toHaveLength(2);
+});
+
+describe("取得に失敗したとき", () => {
+  test.each([401, 500])("自動更新が %i を返しても、見ていた試合と入力中のシートは消えない", async (status) => {
+    mockGet(event(bracket()));
+    render(<MahjongCsView game="poker" />);
+    fireEvent.click(within(await yours()).getByRole("button", { name: "試合をひらく" }));
+    fireEvent.click(within(matchScreen()).getByRole("button", { name: "チップを入れる" }));
+    fireEvent.change(screen.getByLabelText("終了時のチップ"), { target: { value: "1234" } });
+    global.fetch = jest.fn(async () => ({ ok: false, status, json: async () => ({ error: "ログインが必要です" }) })) as jest.Mock;
+    fireEvent.focus(window);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(matchScreen()).toBeInTheDocument();
+    expect(screen.getByLabelText("終了時のチップ")).toHaveValue("1234");
+  });
+
+  test("最初の読み込みが失敗しても、読み込み中のまま固まらない", async () => {
+    global.fetch = jest.fn(async () => ({ ok: false, status: 500, json: async () => ({ error: "x" }) })) as jest.Mock;
+    render(<MahjongCsView game="poker" />);
+    expect(await screen.findByText("チャンピオンシップはまだ開催されていません")).toBeInTheDocument();
+  });
+});
+
+describe("試合をひらいたまま、その試合が確定したとき", () => {
+  const doneA = () => match("a", "準決勝A卓", [p("田中", 900, 1), p("自分", 500, 2), ...A.slice(2).map((x, i) => ({ ...x, points: 100 - i, rank: i + 3 }))], { status: "completed" });
+  const finalWith = (over: Record<string, unknown> = {}) => match("f", "決勝卓", [p("田中"), p("自分")], { advanceCount: 3, pendingSeats: FINAL_SEATS.slice(2), ...over });
+
+  test("自分の次の試合への入口が出る（自動では移動しない）。押すとその試合がひらき、申告シートの見出しもその試合の名前", async () => {
+    mockGet(event(bracket(match("a", "準決勝A卓", [p("自分", 500), ...A.slice(1)]))));
+    render(<MahjongCsView game="poker" />);
+    fireEvent.click(within(await yours()).getByRole("button", { name: "試合をひらく" }));
+    // 確定前は出さない
+    expect(screen.queryByRole("button", { name: /あなたの次の試合/ })).toBeNull();
+    current = event(bracket(doneA(), match("b", "準決勝B卓", B.map((x, i) => ({ ...x, points: 100 - i, rank: i + 1 })), { status: "completed" }),
+      finalWith({ players: [p("田中"), p("自分"), p("渡辺"), p("中村")], pendingSeats: [] })));
+    fireEvent.focus(window);
+    const next = await within(matchScreen()).findByRole("button", { name: "あなたの次の試合（決勝）をひらく" });
+    // まだ第1試合のまま
+    expect(within(matchScreen()).getByRole("heading", { name: "第1試合" })).toBeInTheDocument();
+    fireEvent.click(next);
+    expect(within(matchScreen()).getByRole("heading", { name: "決勝" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /あなたの次の試合/ })).toBeNull();
+    fireEvent.click(within(matchScreen()).getByRole("button", { name: "チップを入れる" }));
+    expect(screen.getByText("決勝 の結果")).toBeInTheDocument();
+    expect(screen.queryByText("決勝卓 の結果")).toBeNull();
+  });
+
+  test("画面の位置: 開いただけでは動かさない。試合をひらくと先頭へ、一覧からひらいて戻ると元の札へ", async () => {
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.id || "先頭"); };
+    try {
+      mockGet(event(bracket()));
+      render(<MahjongCsView game="poker" />);
+      fireEvent.click(await screen.findByRole("button", { name: /^第2試合/ }));
+      // 最初の表示では動かない（上の種目タブを隠さない）。動くのはひらいた1回だけ
+      expect(scrolled).toEqual(["先頭"]);
+      fireEvent.click(within(matchScreen()).getByRole("button", { name: "大会" }));
+      expect(scrolled).toEqual(["先頭", "cs-match-b"]);
+      fireEvent.click(within(await yours()).getByRole("button", { name: "試合をひらく" }));
+      fireEvent.click(within(matchScreen()).getByRole("button", { name: "大会" }));
+      expect(scrolled.slice(2)).toEqual(["先頭", "先頭"]);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  test("次の試合が席待ちの間も入口は出る。自分が出ていない確定ずみの試合を見ているときも出る", async () => {
+    mockGet(event(bracket(doneA(), match("b", "準決勝B卓", B), finalWith())));
+    render(<MahjongCsView game="poker" />);
+    fireEvent.click(await screen.findByRole("button", { name: /^第1試合/ }));
+    expect(within(matchScreen()).getByRole("button", { name: "あなたの次の試合（決勝）をひらく" })).toBeInTheDocument();
+  });
+
+  test("欠席で確定した自分の試合は「次の試合」と呼ばない", async () => {
+    const absentA = match("a", "準決勝A卓", [p("田中", 900, 1), p("鈴木", 500, 2), p("自分", null, 3, { absent: true })], { status: "completed", canRedo: true });
+    const doneB = match("b", "準決勝B卓", B.map((x, i) => ({ ...x, points: 100 - i, rank: i + 1 })), { status: "completed" });
+    mockGet(event(bracket(absentA, doneB, match("f", "決勝卓", [p("田中"), p("鈴木"), p("渡辺"), p("中村")]))));
+    render(<MahjongCsView game="poker" />);
+    fireEvent.click(await screen.findByRole("button", { name: /^第2試合/ }));
+    expect(matchScreen()).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /あなたの次の試合/ })).toBeNull();
+  });
+
+  test("負けて次の試合が無い人には出さない", async () => {
+    const lost = match("a", "準決勝A卓", [p("田中", 900, 1), p("鈴木", 500, 2), p("自分", 100, 3)], { status: "completed" });
+    mockGet(event(bracket(lost, match("b", "準決勝B卓", B), match("f", "決勝卓", [p("田中"), p("鈴木")], { pendingSeats: FINAL_SEATS.slice(2) }))));
+    render(<MahjongCsView game="poker" />);
+    fireEvent.click(await screen.findByRole("button", { name: /^第1試合/ }));
+    expect(matchScreen()).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /あなたの次の試合/ })).toBeNull();
+  });
+});
+
+describe("呼び方は「試合」にそろえる", () => {
+  test("申告シートの見出しは一覧と同じ名前（第n試合）。手で付けた卓名はそのまま", async () => {
+    mockGet(event(bracket()));
+    const { unmount } = render(<MahjongCsView game="poker" />);
+    fireEvent.click(within(await yours()).getByRole("button", { name: "チップを入れる" }));
+    expect(screen.getByText("第1試合 の結果")).toBeInTheDocument();
+    unmount();
+    mockGet(event(bracket(match("a", "桜の間", A))));
+    render(<MahjongCsView game="poker" />);
+    fireEvent.click(within(await yours()).getByRole("button", { name: "チップを入れる" }));
+    expect(screen.getByText("桜の間 の結果")).toBeInTheDocument();
+  });
+
+  test("「来ていた」申請のお知らせと確認、欠席の確認は「試合」で言う", async () => {
+    const AT = "2026-12-17T10:00:00.000Z";
+    const a = match("a", "準決勝A卓", [p("自分", 300, 1), p("田中", 100, 2), p("来た人", null, 3, { absent: true })],
+      { status: "completed", redoRequest: { mine: false, displayName: "来た人", requestedAt: AT, points: 900 } });
+    mockGet(event(bracket(a, match("b", "準決勝B卓", B), match("f", "決勝卓", [p("自分"), p("田中")], { pendingSeats: ["準決勝B卓 1位"], waitingUpstreamRedo: true }))));
+    render(<MahjongCsView game="poker" />);
+    const notice = await screen.findByRole("region", { name: "欠席の申請" });
+    expect(within(notice).getByText("来た人さんから「第1試合に来ていた」と申請がありました")).toBeInTheDocument();
+    fireEvent.click(within(notice).getByRole("button", { name: "承認" }));
+    expect(screen.getByText("来た人さんが来ていたと認めます。この試合の結果を決め直し、次の試合へ進んだ人が入れ替わることがあります")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/この卓|同卓の人|前の卓|次の卓|準決勝A卓/);
+  });
+
+  test("申請中の本人のお知らせ、欠席になった本人への案内も「試合」で言う", async () => {
+    const a = match("a", "準決勝A卓", [p("田中", 300, 1), p("鈴木", 100, 2), p("自分", null, 3, { absent: true })],
+      { status: "completed", redoRequest: { mine: true, displayName: "自分", requestedAt: "2026-12-17T10:00:00.000Z", points: 5 } });
+    mockGet(event(bracket(a)));
+    const { unmount } = render(<MahjongCsView game="poker" />);
+    expect(await screen.findByText("第1試合に来ていたことを申請中です。同じ試合の人の承認を待っています")).toBeInTheDocument();
+    unmount();
+    mockGet(event(bracket({ ...a, redoRequest: undefined, canRedo: true })));
+    render(<MahjongCsView game="poker" />);
+    expect(within(await yours()).getByText("あなたは欠席になっています。来ていた場合は申請してください。同じ試合の人が承認すると結果を決め直します")).toBeInTheDocument();
+  });
+});
+
+describe("「欠席にできます」の案内", () => {
+  const withAbsent = (others: P[]) => event(bracket(match("a", "準決勝A卓", [p("自分", 500), p("来ない人", null, null, { absent: true }), ...others])));
+  const HINT = "来ていない人がいるときは、「試合をひらく」から欠席にできます。";
+  test("欠席にできる相手（未申告の人）がいるときだけ出す。取り消せる相手しかいないときは出さない", async () => {
+    mockGet(withAbsent([p("田中", 100), p("鈴木", 200)]));
+    const { unmount } = render(<MahjongCsView game="poker" />);
+    await yours();
+    expect(screen.queryByText(HINT)).toBeNull();
+    unmount();
+    mockGet(withAbsent([p("田中", 100), p("鈴木")]));
+    render(<MahjongCsView game="poker" />);
+    expect(within(await yours()).getByText(HINT)).toBeInTheDocument();
+  });
 });

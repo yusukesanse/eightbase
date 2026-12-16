@@ -32,8 +32,9 @@ describe("前の卓の申請を待っている卓", () => {
     mockGet(event(rounds(true, players)), game);
     render(<MahjongCsView game={game} />);
     const card = await screen.findByRole("region", { name: "あなたの卓" });
-    expect(within(card).getByText(WAITING)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /申告|欠席/ })).toBeNull();
+    // 新しい画面の種目（ポーカー）は「前の卓」を「前の試合」と呼ぶ。ほかの種目は今の文言のまま
+    expect(within(card).getByText(game === "poker" ? WAITING.replace("前の卓", "前の試合") : WAITING)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /申告|欠席|入れる/ })).toBeNull();
   });
 
   test("待っていなければ今までどおり申告できる", async () => {
@@ -51,12 +52,12 @@ describe("前の卓の申請を待っている卓", () => {
     const card = await screen.findByRole("region", { name: "あなたの卓" });
     expect(within(card).getByText("決勝に進みました。相手が決まるのを待っています")).toBeInTheDocument();
     expect(screen.queryByText(WAITING)).toBeNull();
-    expect(screen.queryByRole("button", { name: /申告|欠席/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /申告|欠席|入れる/ })).toBeNull();
     // 誰を待っているかは試合の画面に出す
     fireEvent.click(within(card).getByRole("button", { name: "試合をひらく" }));
     expect(within(screen.getByRole("region", { name: "試合" })).getByText("予選B卓の1位を待っています")).toBeInTheDocument();
     expect(screen.queryByText(WAITING)).toBeNull();
-    expect(screen.queryByRole("button", { name: /申告|欠席/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /申告|欠席|入れる/ })).toBeNull();
   });
 
   test("自分の卓でなければ案内は出さない", async () => {

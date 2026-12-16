@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useContext, useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { Avatar } from "@/components/ui/LineContact";
 import { BottomSheet } from "@/components/ui/Sheet";
 import { isDevLoginEnabled } from "@/lib/env";
@@ -9,9 +9,9 @@ import { PointsSignToggle } from "@/components/mahjong/leagueShared";
 import { Button, GlassCard, StatusPill } from "@/components/ui/eb";
 import { CS_RULES, type CsGame, type GameCsRules } from "@/lib/gameCsRules";
 import { advanceText, byRank, isDone, matchOps, nextRoundOf, passCountOf, podiumPlayers, podiumSlots } from "@/components/mahjong/cs/matchOps";
-import { AbsentConfirmSheet, GREEN_TINT, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints } from "@/components/mahjong/cs/MatchParts";
+import { AbsentConfirmSheet, CsWordsContext, GREEN_TINT, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints, toMatchWords } from "@/components/mahjong/cs/MatchParts";
 import { CsNewView } from "@/components/mahjong/cs/CsNewView";
-import { CS_NEW_VIEW_GAMES } from "@/lib/csSchedule";
+import { CS_NEW_VIEW_GAMES, buildCsSchedule } from "@/lib/csSchedule";
 import type { PubCsEvent, PubCsMatch, PubCsPlayer, PubCsRound, ReportBody } from "@/components/mahjong/cs/types";
 import { dayOfWeek } from "@/lib/date";
 
@@ -56,7 +56,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
 
   const load = useCallback((): Promise<boolean> => {
     return fetch(`/api/${game}/cs`, { credentials: "include" })
-      .then((r) => r.json())
+      // 401・500 などは失敗として扱う（本文に event が無いので、そのまま入れると見ていた画面と入力中のシートが消える）
+      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then((cs) => { setEvent(cs.event ?? null); return true; })
       .catch(() => false)
       .finally(() => setLoading(false));
@@ -90,6 +91,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
 
   // DEV-ONLY（develop 専用 / main へ入れない）: デモCSのみ結果入力UIを出す。本番は false。
   const demo = isDevLoginEnabled() && !!event?.demoDummy;
+  // 新しい画面は、申告シートやお知らせでも一覧と同じ試合名（第n試合・決勝）で呼ぶ
+  const schedule = useMemo(() => buildCsSchedule(event?.rounds ?? []), [event?.rounds]);
 
   const reportMatch = useCallback(
     async (csEventId: string, matchId: string, body: ReportBody) => {
@@ -199,6 +202,9 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
   const uniformPass = passCounts.every((c) => c === passCounts[0]);
   // 新しい画面にするのは、対象の種目（CS_NEW_VIEW_GAMES）の新方式で、トーナメント表が公開されているときだけ。それ以外は今の画面のまま
   const newView = manual && rounds.length > 0 && CS_NEW_VIEW_GAMES.includes(game);
+  const named = (m: PubCsMatch): PubCsMatch => (newView ? { ...m, label: schedule.byId.get(m.matchId)?.title ?? m.label } : m);
+  // 新しい画面だけ「卓」を「試合」と呼ぶ（今の画面の文言は変えない）
+  const words = newView ? toMatchWords : (text: string) => text;
   const errorNotice = inputError && !inputMatch && (
     <GlassCard>
       <p role="alert" className="text-[15px] font-bold text-[color:var(--eb-coral-text)]">{inputError}</p>
@@ -208,7 +214,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
     <section aria-label="欠席の申請" className="flex flex-col gap-2">
       {rounds.flatMap((r) => r.matches).filter((m) => m.redoRequest).map((m) => (
         // 申請が差し替わったら作り直す（開いていた確認を閉じる。見ていない値を承認させない）
-        <RedoNotice key={`${m.matchId}:${m.redoRequest!.requestedAt}`} match={m} rules={rules} busy={busy}
+        <RedoNotice key={`${m.matchId}:${m.redoRequest!.requestedAt}`} match={named(m)} rules={rules} busy={busy}
           onAct={(action) => reportMatch(event.csEventId, m.matchId,
             action === "redoWithdraw" ? { action } : { action, requestedAt: m.redoRequest!.requestedAt })} />
       ))}
@@ -216,6 +222,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
   );
 
   return (
+    <CsWordsContext.Provider value={words}>
     <div className={manual ? "flex min-w-0 max-w-full flex-col gap-4" : "flex flex-col gap-4"}>
       {/* イベントヘッダー（新しい画面は自分の見出しを出す） */}
       {!newView && <GlassCard className="text-center">
@@ -363,7 +370,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
           || inputMatch.players.some((p) => p.isMe && p.points == null));
         return (
           <CsInputSheet
-            match={rejoin ? { ...inputMatch, status: "reporting" } : inputMatch}
+            match={named(rejoin ? { ...inputMatch, status: "reporting" } : inputMatch)}
             manual={manual}
             rules={rules}
             round={event.rounds.find((round) => round.matches.some((match) => match.matchId === inputMatch.matchId))}
@@ -389,7 +396,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
       {redoConfirm && event && (
         <BottomSheet open title="来ていたことを申請する" onClose={() => setRedoConfirm(null)}>
           <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">
-            持ち点 {(redoConfirm.body.points ?? 0).toLocaleString("en-US")}点 で、来ていたことを申請します。同卓の人が承認すると結果を決め直します
+            持ち点 {(redoConfirm.body.points ?? 0).toLocaleString("en-US")}点 で、来ていたことを申請します。{words("同卓の人が承認すると結果を決め直します")}
           </p>
           <div className="mt-6 flex gap-2">
             <Button variant="secondary" onClick={() => setRedoConfirm(null)}>戻る</Button>
@@ -399,6 +406,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
         </BottomSheet>
       )}
     </div>
+    </CsWordsContext.Provider>
   );
 }
 
@@ -637,12 +645,13 @@ function RedoNotice({ match, rules, busy, onAct }: {
   onAct: (action: "redoWithdraw" | "redoApprove" | "redoReject") => void | Promise<void>;
 }) {
   const [ask, setAsk] = useState<"redoApprove" | "redoReject" | null>(null);
+  const w = useContext(CsWordsContext);
   const request = match.redoRequest;
   if (!request) return null;
   if (request.mine) {
     return (
       <GlassCard tone="gold" padding="md">
-        <p className="text-[15px] font-bold text-[color:var(--eb-ink)]">{match.label}に来ていたことを申請中です。同卓の人の承認を待っています</p>
+        <p className="text-[15px] font-bold text-[color:var(--eb-ink)]">{match.label}{w("に来ていたことを申請中です。同卓の人の承認を待っています")}</p>
         <Button variant="secondary" className="mt-3" disabled={busy} onClick={() => onAct("redoWithdraw")}>申請を取り下げる</Button>
       </GlassCard>
     );
@@ -669,8 +678,8 @@ function RedoNotice({ match, rules, busy, onAct }: {
         <BottomSheet open title={approve ? "申請を承認する" : "申請を却下する"} onClose={() => setAsk(null)}>
           <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">
             {approve
-              ? `${request.displayName}さんが来ていたと認めます。この卓の結果を決め直し、次の卓へ進んだ人が入れ替わることがあります`
-              : `${request.displayName}さんの申請を却下します。この卓の結果は変わりません`}
+              ? w(`${request.displayName}さんが来ていたと認めます。この卓の結果を決め直し、次の卓へ進んだ人が入れ替わることがあります`)
+              : w(`${request.displayName}さんの申請を却下します。この卓の結果は変わりません`)}
           </p>
           {value}
           <div className="mt-6 flex gap-2">
@@ -901,6 +910,7 @@ function ChipsInputSheet({ match, rules, advancement, busy, error, submitLabel, 
   onClose: () => void;
   onReport: (points: number) => void;
 }) {
+  const w = useContext(CsWordsContext);
   const tiebreak = match.status === "tiebreak";
   const label = tiebreak ? `${rules.tiebreakLabel}の${rules.scoreLabel}` : rules.reportLabel;
   // 「申告を修正」で開いたときは前回の値を入れておく（追加勝負中は今の回に送った値）
@@ -920,7 +930,7 @@ function ChipsInputSheet({ match, rules, advancement, busy, error, submitLabel, 
               : `${fmtPoints(value)}${rules.unit}で申告します。よろしいですか？`}
           </p>
           <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">
-            {FINAL_NOTE}
+            {w(FINAL_NOTE)}
           </p>
           {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
           <div className="mt-6 flex gap-2">

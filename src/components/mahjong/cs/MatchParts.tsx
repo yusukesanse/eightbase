@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { Avatar } from "@/components/ui/LineContact";
 import { BottomSheet } from "@/components/ui/Sheet";
 import { Button } from "@/components/ui/eb";
@@ -18,6 +18,14 @@ export const MEDAL: Record<number, string> = { 1: "#d8a526", 2: "#b9c0c6", 3: "#
 export const GREEN_TINT = "rgba(35,147,94,.12)";
 export const GOLD_TINT = "rgba(216,165,38,.12)";
 export const fmtPoints = (n: number) => n.toLocaleString("en-US");
+
+/**
+ * 画面に出す文の言い換え。既定は今の画面の文言のまま（1文字も変えない）。
+ * 新しい画面だけ MahjongCsView が toMatchWords を渡し、「卓」を「試合」と呼ぶ。サーバーが返すエラー文は対象外。
+ */
+export const CsWordsContext = createContext<(text: string) => string>((text) => text);
+export const toMatchWords = (text: string) =>
+  text.replace(/卓の全員/g, "この試合の全員").replace(/この卓/g, "この試合").replace(/同卓の人/g, "同じ試合の人").replace(/前の卓/g, "前の試合").replace(/次の卓/g, "次の試合");
 
 /** 選手の行: [着順] [アバター] [名前＋補足] [点数]。確定した卓だけ着順と点数を出す。roomy＝新しい画面の大きい行。 */
 export function PlayerRow({ p, tiebreakLabel = "", done, advanced, final, winner = false, third = false, toThird = false, action, roomy = false }: {
@@ -90,10 +98,11 @@ export function absentRowAction(ops: MatchOps, p: PubCsPlayer, index: number, bu
 export function AbsentConfirmSheet({ target, busy, onClose, onConfirm }: {
   target: PubCsPlayer | undefined; busy: boolean; onClose: () => void; onConfirm: () => void | Promise<void>;
 }) {
+  const w = useContext(CsWordsContext);
   if (!target) return null;
   return (
     <BottomSheet open title="欠席にする" onClose={onClose}>
-      <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">{target.displayName}さんを欠席にします。欠席の人はこの卓で最下位になります</p>
+      <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">{w(`${target.displayName}さんを欠席にします。欠席の人はこの卓で最下位になります`)}</p>
       <div className="mt-6 flex gap-2">
         <Button variant="secondary" onClick={onClose}>戻る</Button>
         <Button variant="danger" disabled={busy} onClick={async () => { await onConfirm(); onClose(); }}>欠席にする</Button>
@@ -123,13 +132,14 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
   onRedoRequest?: () => void | Promise<void>;
 }) {
   const [redoAsk, setRedoAsk] = useState(false);
+  const w = useContext(CsWordsContext);
   const { done, pendingSeats, waitingRedo, canReport, iAmIn, tiebreak, winner, redo, absentPick, meAbsent, redoNoValue, pickRank, disputed } = ops;
   return (
     <>
       {meAbsent && (
         <>
           <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">
-            {redo ? "あなたは欠席になっています。来ていた場合は申請してください。同卓の人が承認すると結果を決め直します"
+            {redo ? w("あなたは欠席になっています。来ていた場合は申請してください。同卓の人が承認すると結果を決め直します")
               : "あなたは欠席になっています。結果を申告すると欠席が外れます"}
           </p>
           <Button variant="primary" className="mt-3" disabled={busy} onClick={redoNoValue ? () => setRedoAsk(true) : onInput}>
@@ -144,7 +154,7 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
       )}
       {redoAsk && (
         <BottomSheet open title="来ていたことを申請する" onClose={() => setRedoAsk(false)}>
-          <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">同卓の人が承認すると、{pickRank ? "着順選び" : rules.tiebreakLabel}からやり直します</p>
+          <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">{w("同卓の人が承認すると、")}{pickRank ? "着順選び" : rules.tiebreakLabel}からやり直します</p>
           <div className="mt-6 flex gap-2">
             <Button variant="secondary" onClick={() => setRedoAsk(false)}>戻る</Button>
             <Button variant="primary" disabled={busy} onClick={async () => { await onRedoRequest?.(); setRedoAsk(false); }}>申請する</Button>
@@ -153,7 +163,7 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
       )}
       {/* 席がまだ埋まっていない卓は、席待ちの案内（「〜を待っています」）を優先する */}
       {waitingRedo && iAmIn && !hideReport && pendingSeats.length === 0 && (
-        <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-ink-muted)]">前の卓で「来ていた」の申請を確認中です。確認が終わるまでお待ちください。</p>
+        <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-ink-muted)]">{w("前の卓で「来ていた」の申請を確認中です。確認が終わるまでお待ちください。")}</p>
       )}
       {/* 麻雀（新方式）: 確定を止めている理由は、対象でない人にも見せる */}
       {!done && match.totalMismatch != null && (

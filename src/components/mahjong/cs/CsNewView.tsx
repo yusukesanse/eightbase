@@ -63,18 +63,25 @@ export function CsNewView(props: CsNewViewProps) {
   // 見ていた試合が無くなったら（組み直し）大会へ戻す
   useEffect(() => { if (openId != null && !open) setOpenId(null); }, [openId, open]);
   // 試合をひらいたら先頭へ、大会へ戻ったら見ていた試合の位置へ（自動更新では動かさない。jsdom には scrollIntoView が無い）
+  const shownId = useRef(openId);
   useEffect(() => {
-    if (openId != null) rootRef.current?.scrollIntoView?.({ block: "start" });
-    else if (backTo.current) {
-      document.getElementById(`cs-match-${backTo.current}`)?.scrollIntoView?.({ block: "center" });
-      backTo.current = null;
-    }
+    if (shownId.current === openId) return; // CSタブを開いただけのときは動かさない
+    shownId.current = openId;
+    const tile = openId == null && backTo.current ? document.getElementById(`cs-match-${backTo.current}`) : null;
+    backTo.current = null;
+    if (tile) tile.scrollIntoView?.({ block: "center" });
+    else rootRef.current?.scrollIntoView?.({ block: "start" });
   }, [openId]);
 
-  const openMatch = (id: string) => setOpenId(id);
-  const back = () => { backTo.current = openId; setOpenId(null); };
+  // 一覧の札からひらいたときだけ、戻ったときにその札の位置へ戻す（「あなたの卓」や「次の試合」のボタンからは先頭へ）
+  const fromTile = useRef(false);
+  const openMatch = (id: string, tile = false) => { fromTile.current = tile; setOpenId(id); };
   const reportLabel = `${rules.scoreLabel === "チップ" ? "チップ" : "点数"}を入れる`;
   const mine = entries.find((e) => e.match.matchId === myMatchId);
+  // ひらいている試合が確定したあと、自分の次の試合への入口（自動では移動しない。席待ちの間も出す）
+  const nextMine = open && mine && mine !== open && isDone(open.match) && !isDone(mine.match) ? mine : undefined;
+  // 自分の次の試合があるときは、戻った先は先頭（「あなたの卓」が見える位置）
+  const back = () => { backTo.current = fromTile.current && !nextMine ? openId : null; setOpenId(null); };
   const actions = (e: Entry, ops: MatchOps, gold = false) => (
     <MatchActions ops={ops} match={e.match} rules={rules} mine={e.match.matchId === myMatchId} demo={demo} busy={busy} reportLabel={reportLabel} gold={gold}
       onInput={() => props.onInput(e.match)} onRedoRequest={() => props.onRedoRequest(e.match)} />
@@ -85,6 +92,7 @@ export function CsNewView(props: CsNewViewProps) {
       {open ? (
         <MatchScreen key={open.match.matchId} entry={open} ops={opsOf(open)} schedule={schedule} game={game} rules={rules} busy={busy}
           notices={props.notices} actions={actions(open, opsOf(open), open.item.final)} onBack={back}
+          nextMine={nextMine && { title: nextMine.item.title, onOpen: () => openMatch(nextMine.match.matchId) }}
           onAbsent={(index, absent) => props.onAbsent(open.match, index, absent)} />
       ) : (
         <>
@@ -110,9 +118,9 @@ export function CsNewView(props: CsNewViewProps) {
             ))}
           </div>
           <YourCard entries={entries} mine={mine} ops={mine ? opsOf(mine) : undefined} schedule={schedule} rules={rules} finished={props.finished}
-            hasPlace={props.myPlace != null} actions={mine ? actions(mine, opsOf(mine)) : null} onOpen={openMatch} />
+            hasPlace={props.myPlace != null} actions={mine ? actions(mine, opsOf(mine)) : null} onOpen={(id) => openMatch(id)} />
           {tab === "bracket"
-            ? <Bracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} opsOf={opsOf} onOpen={openMatch} />
+            ? <Bracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} opsOf={opsOf} onOpen={(id) => openMatch(id, true)} />
             : <Players entries={entries} />}
         </>
       )}
@@ -174,7 +182,7 @@ function YourCard({ entries, mine, ops, schedule, rules, finished, hasPlace, act
     : reported > 0 ? "いま対戦中です"
     : before === 0 ? (item.no === 1 ? "最初の試合です" : "次の試合です") : `前に${before}試合あります`;
   // 来ていない人がいて自分が欠席にできるときは、試合の画面でできることを知らせる（欠席の操作は選手の行にある）
-  const canMarkSomeone = match.players.some((p) => ops.absentAction(p) != null);
+  const canMarkSomeone = match.players.some((p) => ops.absentAction(p) === "mark");
   return (
     <section aria-label="あなたの卓" className="rounded-[18px] border-2 px-[14px] py-3" style={{ background: "#FBF0D2", borderColor: FINAL_GOLD }}>
       <div className="flex items-center gap-3">
@@ -270,7 +278,8 @@ function MatchTile({ entry, ops, status, schedule, game, onOpen }: {
           return (
             <span key={i} className="flex h-9 min-w-0 items-center gap-1.5 rounded-[10px] px-1.5" style={{ background: tint }}>
               {ops.done && <span className="w-4 shrink-0 text-center text-[14px] font-bold tabular-nums" style={{ color }}>{p.absent ? "—" : p.rank ?? "—"}</span>}
-              <Avatar src={p.pictureUrl} name={p.displayName} size={26} />
+              {/* 決勝の黒い札は、写真の無い人の印が沈むので白い地にのせる */}
+              <Avatar src={p.pictureUrl} name={p.displayName} size={26} style={dark && !tint ? { background: "#fff" } : undefined} />
               <span className="min-w-0 flex-1 truncate text-[15px] font-bold" style={{ color }}>{p.displayName}{p.seed ? "（S）" : ""}</span>
               <span className="shrink-0 text-[14px] font-bold tabular-nums" style={{ color }}>
                 {p.absent ? "欠席" : ops.done ? (p.points != null ? fmtPoints(p.points) : "") : ops.tiebreak ? (p.tied ? "同点" : "") : ops.reported(p) ? "申告" : ""}
@@ -403,9 +412,11 @@ function BandArt({ game, final }: { game: CsGame; final: boolean }) {
 }
 
 /** 試合の画面: 戻る・見出し・状態 → 帯 → この試合の○人（自分が一番上。申告のボタンは自分の枠の中）→ 進む先。 */
-function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions, onBack, onAbsent }: {
+function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions, nextMine, onBack, onAbsent }: {
   entry: Entry; ops: MatchOps; schedule: CsSchedule; game: CsGame; rules: GameCsRules; busy: boolean;
   notices: React.ReactNode; actions: React.ReactNode; onBack: () => void;
+  /** この試合が確定したあとの、自分の次の試合 */
+  nextMine?: { title: string; onOpen: () => void };
   onAbsent: (targetIndex: number, absent: boolean) => void | Promise<void>;
 }) {
   // 欠席にする相手は match.players の元の並び位置で持つ（下で並べ替えても、送る番号と確認の名前はここから取る）
@@ -448,6 +459,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
         <span className="shrink-0 rounded-full px-3 py-1.5 text-[14px] font-bold"
           style={ops.done ? { background: "#DDEFE5", color: "#1F7A4D" } : ops.tiebreak ? { background: "#FBF0D2", color: "#5E4A14" } : { background: "#DEE7E2", color: INK }}>{status}</span>
       </header>
+      {nextMine && <Button variant="primary" className="!whitespace-normal" onClick={nextMine.onOpen}>あなたの次の試合（{nextMine.title}）をひらく</Button>}
       {final ? <div className="overflow-hidden rounded-[24px] bg-white empty:hidden">{notices}</div> : notices}
       <div className="rounded-[26px] p-2 shadow-[0_6px_14px_rgba(11,35,24,.2)]" style={{ background: final ? "#8A6A12" : "#3B1119" }}>
         <div className="rounded-[19px] border border-white/25 px-4 py-4 text-white" style={{ background: final ? FINAL_BG : GAME_COLOR[game] }}>
