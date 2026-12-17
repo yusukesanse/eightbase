@@ -91,8 +91,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
 
   // DEV-ONLY（develop 専用 / main へ入れない）: デモCSのみ結果入力UIを出す。本番は false。
   const demo = isDevLoginEnabled() && !!event?.demoDummy;
-  // 新しい画面は、申告シートやお知らせでも一覧と同じ試合名（第n試合・決勝）で呼ぶ
-  const schedule = useMemo(() => buildCsSchedule(event?.rounds ?? []), [event?.rounds]);
+  // 新しい画面は、申告シートやお知らせでも一覧と同じ試合名（第n試合・決勝）で呼ぶ。実物の卓がある種目（麻雀）は卓名のまま
+  const schedule = useMemo(() => buildCsSchedule(event?.rounds ?? [], rules.physicalTables), [event?.rounds, rules.physicalTables]);
 
   const reportMatch = useCallback(
     async (csEventId: string, matchId: string, body: ReportBody) => {
@@ -203,8 +203,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
   // 新しい画面にするのは、対象の種目（CS_NEW_VIEW_GAMES）の新方式で、トーナメント表が公開されているときだけ。それ以外は今の画面のまま
   const newView = manual && rounds.length > 0 && CS_NEW_VIEW_GAMES.includes(game);
   const named = (m: PubCsMatch): PubCsMatch => (newView ? { ...m, label: schedule.byId.get(m.matchId)?.title ?? m.label } : m);
-  // 新しい画面だけ「卓」を「試合」と呼ぶ（今の画面の文言は変えない）
-  const words = newView ? toMatchWords : (text: string) => text;
+  // 新しい画面だけ「卓」を「試合」と呼ぶ（今の画面の文言は変えない）。実物の卓がある種目（麻雀）は新しい画面でも「卓」のまま
+  const words = newView && !rules.physicalTables ? toMatchWords : (text: string) => text;
   const errorNotice = inputError && !inputMatch && (
     <GlassCard>
       <p role="alert" className="text-[15px] font-bold text-[color:var(--eb-coral-text)]">{inputError}</p>

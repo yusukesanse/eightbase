@@ -7,14 +7,15 @@ import type { CsGame, GameCsRules } from "@/lib/gameCsRules";
 import { buildCsSchedule, type CsSchedule, type CsScheduleItem } from "@/lib/csSchedule";
 import { advanceText, byRank, isDone, matchOps, nextRoundOf, passCountOf, podiumSlots, type MatchOps } from "./matchOps";
 import { AbsentConfirmSheet, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints } from "./MatchParts";
-import { BAND_FRAME, DART_TIP, Dart, FINAL_BG, FINAL_GOLD, GAME_COLOR, GOLD_ON_DARK, GameMark, Laurel, Trophy } from "./CsArt";
+import { BAND_FRAME, DART_TIP, Dart, FINAL_BG, FINAL_GOLD, GAME_COLOR, GOLD_ON_DARK, GameMark, Laurel, MahjongTableArt, MahjongTile, Trophy, type TileFace } from "./CsArt";
 import type { PubCsEvent, PubCsMatch, PubCsPlayer, PubCsRound } from "./types";
 
 /**
  * 利用者のCS画面（新しいデザイン）。大会の画面（順番つきのトーナメント表・選手）と、試合の画面を同じページの中で切り替える。
  * - 取得・送信・申告シートは MahjongCsView のまま。ここは表示と、どの試合を開いているかだけを持つ。
  * - 操作の判定は matchOps、案内とボタンは MatchActions（今の卓カードと同じもの）。ここに条件を書き足さない。
- * - 順番（第n試合）は目安の表示だけで、申告できるかどうかには使わない。
+ * - 順番（第n試合・A卓の何回目）は目安の表示だけで、申告できるかどうかには使わない。
+ * - 種目の差は絵・色・言葉・並べ方だけ。実物の卓がある種目（麻雀。rules.physicalTables）は「卓」と呼び、左右2列（A卓・B卓）に回の順で並べる。
  */
 
 export interface CsNewViewProps {
@@ -46,6 +47,15 @@ const INK = "#17231D";
 const MUTED = "#54645C";
 const serif = { fontFamily: "'Noto Serif JP', serif" };
 
+/** 種目の言葉。ポーカー・ダーツは「試合」、実物の卓がある種目（麻雀）は「卓」。 */
+const WORDS = {
+  match: { unit: "試合", playing: "対戦中", later: "このあとの試合" },
+  table: { unit: "卓", playing: "対局中", later: "このあとの対局" },
+};
+type Words = (typeof WORDS)["match"];
+/** 大きい見出し。自動の名前の決勝は「決勝」（麻雀の「決勝卓」も見出しだけ「決勝」。ボタンやシートでは卓名のまま呼ぶ）。 */
+const bigTitle = (item: CsScheduleItem) => (item.final && item.auto ? "決勝" : item.title);
+
 export function CsNewView(props: CsNewViewProps) {
   const { event, game, rules, demo, busy, myMatchId } = props;
   const [openId, setOpenId] = useState<string | null>(null);
@@ -53,7 +63,8 @@ export function CsNewView(props: CsNewViewProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const backTo = useRef<string | null>(null);
 
-  const schedule = useMemo(() => buildCsSchedule(event.rounds), [event.rounds]);
+  const schedule = useMemo(() => buildCsSchedule(event.rounds, rules.physicalTables), [event.rounds, rules.physicalTables]);
+  const w = rules.physicalTables ? WORDS.table : WORDS.match;
   const entries: Entry[] = event.rounds.flatMap((round, i) => round.matches.map((match) => (
     { match, round, next: nextRoundOf(event.rounds, i), item: schedule.byId.get(match.matchId)! })));
   const running = event.status === "running";
@@ -90,7 +101,7 @@ export function CsNewView(props: CsNewViewProps) {
   return (
     <div ref={rootRef} className="flex min-w-0 max-w-full scroll-mt-4 flex-col gap-4">
       {open ? (
-        <MatchScreen key={open.match.matchId} entry={open} ops={opsOf(open)} schedule={schedule} game={game} rules={rules} busy={busy}
+        <MatchScreen key={open.match.matchId} entry={open} ops={opsOf(open)} schedule={schedule} game={game} rules={rules} busy={busy} w={w}
           notices={props.notices} actions={actions(open, opsOf(open), open.item.final)} onBack={back}
           nextMine={nextMine && { title: nextMine.item.title, onOpen: () => openMatch(nextMine.match.matchId) }}
           onAbsent={(index, absent) => props.onAbsent(open.match, index, absent)} />
@@ -117,11 +128,12 @@ export function CsNewView(props: CsNewViewProps) {
               </button>
             ))}
           </div>
-          <YourCard entries={entries} mine={mine} ops={mine ? opsOf(mine) : undefined} schedule={schedule} rules={rules} finished={props.finished}
+          <YourCard entries={entries} mine={mine} ops={mine ? opsOf(mine) : undefined} rules={rules} finished={props.finished} w={w}
             hasPlace={props.myPlace != null} actions={mine ? actions(mine, opsOf(mine)) : null} onOpen={(id) => openMatch(id)} />
-          {tab === "bracket"
-            ? <Bracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} opsOf={opsOf} onOpen={(id) => openMatch(id, true)} />
-            : <Players entries={entries} />}
+          {tab !== "bracket" ? <Players entries={entries} />
+            : rules.physicalTables
+              ? <TableBracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} tables={rules.physicalTables} opsOf={opsOf} onOpen={(id) => openMatch(id, true)} />
+              : <Bracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} opsOf={opsOf} onOpen={(id) => openMatch(id, true)} />}
         </>
       )}
     </div>
@@ -145,7 +157,7 @@ function statusText(e: Entry, ops: MatchOps, rules: GameCsRules, schedule: CsSch
   if (ops.done) return "確定";
   if (ops.tiebreak) return `同点・${rules.tiebreakLabel}`;
   const { reported, total } = progress(e.match, ops);
-  if (ops.pendingSeats.length === 0 && reported > 0) return `対戦中 ${reported}/${total}`;
+  if (ops.pendingSeats.length === 0 && reported > 0) return `${(rules.physicalTables ? WORDS.table : WORDS.match).playing} ${reported}/${total}`;
   if (e.match.matchId === nextId) return "次の試合";
   if (ops.final) return ops.advance;
   const dest = schedule.destOf(e.match.matchId);
@@ -157,9 +169,9 @@ function nextMatchId(entries: Entry[], rules: GameCsRules) {
   return entries.find((e) => !isDone(e.match) && (e.match.pendingSeats ?? []).length === 0 && e.match.players.length >= rules.minSeats)?.match.matchId;
 }
 
-function YourCard({ entries, mine, ops, schedule, rules, finished, hasPlace, actions, onOpen }: {
-  entries: Entry[]; mine: Entry | undefined; ops: MatchOps | undefined; schedule: CsSchedule; rules: GameCsRules;
-  finished: boolean; hasPlace: boolean; actions: React.ReactNode; onOpen: (id: string) => void;
+function YourCard({ entries, mine, ops, rules, finished, hasPlace, actions, w, onOpen }: {
+  entries: Entry[]; mine: Entry | undefined; ops: MatchOps | undefined; rules: GameCsRules;
+  finished: boolean; hasPlace: boolean; actions: React.ReactNode; w: Words; onOpen: (id: string) => void;
 }) {
   if (!mine || !ops) {
     // 参加していない人には出さない。表彰に入った人は上の「あなたの結果」に出ている
@@ -169,7 +181,7 @@ function YourCard({ entries, mine, ops, schedule, rules, finished, hasPlace, act
     return (
       <section aria-label="あなたの卓" className="rounded-[18px] border-2 border-[color:var(--eb-line)] bg-white px-4 py-3">
         <p className="text-[18px] font-bold" style={{ color: INK }}>{last.round.label}で終わりました（{me.absent ? "欠席" : `${me.rank ?? "—"}位`}）</p>
-        <p className="text-[15px]" style={{ color: MUTED }}>{finished ? "おつかれさまでした。" : "おつかれさまでした。このあとの試合は下の表で見られます。"}</p>
+        <p className="text-[15px]" style={{ color: MUTED }}>{finished ? "おつかれさまでした。" : `おつかれさまでした。${w.later}は下の表で見られます。`}</p>
       </section>
     );
   }
@@ -179,7 +191,10 @@ function YourCard({ entries, mine, ops, schedule, rules, finished, hasPlace, act
   const sub = ops.done ? "欠席で確定しています"
     : ops.pendingSeats.length > 0 ? (item.final ? "決勝に進みました。相手が決まるのを待っています" : "相手が決まるのを待っています")
     : ops.tiebreak ? `同点のため${rules.game === "mahjong" ? "着順を決めます" : `${rules.tiebreakLabel}です`}`
-    : reported > 0 ? "いま対戦中です"
+    : reported > 0 ? `いま${w.playing}です`
+    // 実物の卓がある種目は、どの卓の何回目かを伝える（A卓・B卓は同時に進むので「前に何試合」とは数えない）
+    : item.place?.guessed ? "どの卓で何回目かは、会場で確認してください"
+    : item.place ? (item.place.of > 1 ? `${item.place.table}卓の${item.place.turn}回目に対局します` : `${item.place.table}卓で対局します`)
     : before === 0 ? (item.no === 1 ? "最初の試合です" : "次の試合です") : `前に${before}試合あります`;
   // 来ていない人がいて自分が欠席にできるときは、試合の画面でできることを知らせる（欠席の操作は選手の行にある）
   const canMarkSomeone = match.players.some((p) => ops.absentAction(p) === "mark");
@@ -188,7 +203,7 @@ function YourCard({ entries, mine, ops, schedule, rules, finished, hasPlace, act
       <div className="flex items-center gap-3">
         <span className="flex h-14 min-w-[64px] shrink-0 items-center justify-center rounded-[14px] px-2 text-[20px] font-bold"
           style={item.final ? { background: FINAL_BG, color: GOLD_ON_DARK, border: `3px solid ${FINAL_GOLD}` } : { background: GAME_COLOR[rules.game], color: "#fff" }}>
-          {item.final ? "決勝" : `第${item.no}`}
+          {item.final ? "決勝" : item.place ? (item.place.guessed ? "卓" : `${item.place.table}卓`) : `第${item.no}`}
         </span>
         <div className="min-w-0 flex-1">
           <p className="break-words text-[18px] font-bold leading-snug" style={{ color: INK }}>あなたは{item.title}</p>
@@ -196,8 +211,8 @@ function YourCard({ entries, mine, ops, schedule, rules, finished, hasPlace, act
         </div>
       </div>
       {actions}
-      {canMarkSomeone && <p className="mt-3 text-[15px]" style={{ color: "#5E4A14" }}>来ていない人がいるときは、「試合をひらく」から欠席にできます。</p>}
-      <Button variant="ghost" className="mt-3" onClick={() => onOpen(match.matchId)}>試合をひらく</Button>
+      {canMarkSomeone && <p className="mt-3 text-[15px]" style={{ color: "#5E4A14" }}>来ていない人がいるときは、「{w.unit}をひらく」から欠席にできます。</p>}
+      <Button variant="ghost" className="mt-3" onClick={() => onOpen(match.matchId)}>{w.unit}をひらく</Button>
     </section>
   );
 }
@@ -244,24 +259,121 @@ function Bracket({ entries, event, schedule, game, rules, opsOf, onOpen }: {
   );
 }
 
-/** トーナメント表の1試合。押すと試合の画面へ。名前は一覧だけ（卓の絵のまわりには並べない）。 */
-function MatchTile({ entry, ops, status, schedule, game, onOpen }: {
-  entry: Entry; ops: MatchOps; status: string; schedule: CsSchedule; game: CsGame; onOpen: () => void;
+/**
+ * 実物の卓がある種目（麻雀）のトーナメント表: 左に A卓・右に B卓、上から回の順（4卓が同時に進むようには見せない）。決勝は全幅で1つ。
+ * 並べる位置は schedule の place（表示だけ。申告の可否には使わない）。同じ枠に2卓あるデータでも、どの卓も落とさず同じ列に続けて出す。
+ * 行き先は文字で必ず出す（同じ行の2卓が同じ行き先なら1つにまとめる）。
+ */
+function TableBracket({ entries, event, schedule, game, rules, tables, opsOf, onOpen }: {
+  entries: Entry[]; event: PubCsEvent; schedule: CsSchedule; game: CsGame; rules: GameCsRules; tables: readonly string[];
+  opsOf: (e: Entry) => MatchOps; onOpen: (id: string) => void;
+}) {
+  const tileOf = (e: Entry, compact: boolean) => {
+    const ops = opsOf(e);
+    return <MatchTile entry={e} ops={ops} status={statusText(e, ops, rules, schedule, undefined)} schedule={schedule} game={game} compact={compact} onOpen={() => onOpen(e.match.matchId)} />;
+  };
+  /** 「上位2名が準決勝A卓へ」。行き先の卓は空席の札から引き、札が埋まったあとは勝ち上がった人のいる卓から引く。分からなければ段の名前。 */
+  const goText = (e: Entry) => {
+    const ops = opsOf(e);
+    if (ops.final) return null;
+    const keys = new Set(e.match.players.filter((p) => p.playerKey && p.rank != null && p.rank <= ops.passCount).map((p) => p.playerKey));
+    const later = ops.done ? entries.filter((x) => x.item.roundIndex > e.item.roundIndex && x.match.players.some((p) => p.playerKey && keys.has(p.playerKey))) : [];
+    const nearest = later.filter((x) => x.item.roundIndex === later[0].item.roundIndex);
+    const dest = schedule.destOf(e.match.matchId) ?? (nearest.length === 1 ? nearest[0].item.title : e.next?.label ?? "");
+    return `${ops.passCount > 1 ? `上位${ops.passCount}名` : "1位"}が${dest}へ`;
+  };
+  const pill = (text: string, gold: boolean) => (
+    <span className="relative max-w-full break-words rounded-full border-[1.5px] bg-white px-3 py-1 text-center text-[14px] font-bold leading-snug"
+      style={gold ? { background: "#FBF0D2", borderColor: FINAL_GOLD, color: "#5E4A14" } : { borderColor: "#9DB3A8", color: INK }}>{text}</span>
+  );
+  let rowNo = 0;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-2 gap-2">
+        {tables.map((t) => (
+          <span key={t} className="flex h-9 items-center justify-center rounded-xl text-[16px] font-bold text-white" style={{ background: BAND_FRAME[game] }}>{t}卓</span>
+        ))}
+      </div>
+      {event.rounds.map((round, ri) => {
+        const inRound = entries.filter((e) => e.round === round);
+        if (round.type === "final" && inRound.length === 1) {
+          return <div key={ri} id={`cs-match-${inRound[0].match.matchId}`} className="mt-1 flex">{tileOf(inRound[0], false)}</div>;
+        }
+        const turns = [...new Set(inRound.map((e) => e.item.place?.turn ?? 1))].sort((a, b) => a - b);
+        return turns.map((turn, ti) => {
+          const row = inRound.filter((e) => (e.item.place?.turn ?? 1) === turn)
+            .sort((a, b) => tables.indexOf(a.item.place?.table ?? "") - tables.indexOf(b.item.place?.table ?? ""));
+          const first = rowNo++ === 0;
+          const opses = row.map(opsOf);
+          const hint = opses.every((ops) => ops.done) ? "結果確定"
+            : row.some((e, i) => !opses[i].done && (opses[i].tiebreak || (opses[i].pendingSeats.length === 0 && progress(e.match, opses[i]).reported > 0))) ? `いま${WORDS.table.playing}`
+            : first ? "最初に対局" : ti > 0 ? `${turns[ti - 1]}回目のあと` : `${event.rounds[ri - 1]?.label ?? "前の段"}のあと`;
+          const goes = row.map(goText);
+          const mineInRow = opses.some((ops) => ops.iAmIn);
+          // 2卓が別の列にいて行き先が同じときだけ、線でつないで1つの札にまとめる
+          const joined = row.length === 2 && goes[0] != null && goes[0] === goes[1] && row[0].item.place?.table !== row[1].item.place?.table;
+          const column = (e: Entry) => ({ gridColumnStart: Math.max(0, tables.indexOf(e.item.place?.table ?? "")) + 1 });
+          return (
+            <div key={`${ri}-${turn}`} className="flex flex-col gap-2">
+              <h3 className="flex flex-wrap items-baseline gap-x-2 pl-1 pt-1">
+                <span className="text-[18px] font-bold" style={{ color: INK }}>{round.label}{turns.length > 1 ? ` ${turn}回目${row.some((e) => e.item.place?.guessed) ? "（目安）" : ""}` : ""}</span>
+                <span className="text-[14px] font-normal" style={{ color: MUTED }}>{hint}</span>
+              </h3>
+              <div className="grid grid-flow-dense grid-cols-2 items-start gap-2">
+                {row.map((e) => (
+                  <div key={e.match.matchId} id={`cs-match-${e.match.matchId}`} data-cs-table={e.item.place?.table} className="flex min-w-0" style={column(e)}>
+                    {tileOf(e, true)}
+                  </div>
+                ))}
+              </div>
+              {joined ? (
+                <div className="relative -mt-2 flex justify-center pt-3">
+                  <span aria-hidden="true" className="absolute left-1/4 right-1/4 top-0 h-[calc(50%+6px)] rounded-b-xl border-x-2 border-b-2"
+                    style={{ borderColor: mineInRow ? FINAL_GOLD : "#9DB3A8" }} />
+                  {pill(goes[0]!, mineInRow)}
+                </div>
+              ) : goes.some((text) => text != null) && (
+                <div className="-mt-1 grid grid-flow-dense grid-cols-2 items-start gap-2">
+                  {row.map((e, i) => goes[i] != null && (
+                    <div key={e.match.matchId} className="flex min-w-0 justify-center" style={column(e)}>{pill(goes[i]!, opses[i].iAmIn)}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        });
+      })}
+    </div>
+  );
+}
+
+/** トーナメント表の1試合。押すと試合の画面へ。名前は一覧だけ（卓の絵のまわりには並べない）。compact＝左右2列に並べる幅の狭い札。 */
+function MatchTile({ entry, ops, status, schedule, game, compact = false, onOpen }: {
+  entry: Entry; ops: MatchOps; status: string; schedule: CsSchedule; game: CsGame; compact?: boolean; onOpen: () => void;
 }) {
   const { match, item } = entry;
   const final = item.final;
   const players = ops.done ? byRank(match.players) : match.players;
   const dark = final;
+  const shown = progress(match, ops);
   return (
     <button type="button" onClick={onOpen} aria-label={`${item.title}（${status}）をひらく`}
-      className="min-w-0 flex-1 overflow-hidden rounded-[18px] pb-2 text-left shadow-[0_4px_10px_rgba(11,35,24,.14)]"
+      className="min-w-0 flex-1 self-start overflow-hidden rounded-[18px] pb-2 text-left shadow-[0_4px_10px_rgba(11,35,24,.14)]"
       style={{ background: dark ? FINAL_BG : "#fff", border: final || ops.iAmIn ? `3px solid ${FINAL_GOLD}` : "1.5px solid #14181A" }}>
       {final ? (
         <span className="flex items-center gap-3 px-3 pb-2 pt-3">
           <Laurel size={60}><Trophy size={26} /></Laurel>
           <span className="min-w-0 flex-1">
-            <span className="block break-words text-[28px] font-black leading-tight" style={{ ...serif, color: "#F0C75E" }}>{item.title}</span>
-            <span className="block text-[15px]" style={{ color: "#E9E4D8" }}>第{item.no}試合・{ops.done ? "確定" : status}</span>
+            <span className="block break-words text-[28px] font-black leading-tight" style={{ ...serif, color: "#F0C75E" }}>{bigTitle(item)}</span>
+            <span className="block text-[15px]" style={{ color: "#E9E4D8" }}>{item.place ? "" : `第${item.no}試合・`}{ops.done ? "確定" : status}</span>
+          </span>
+        </span>
+      ) : compact ? (
+        // 幅の狭い札: 卓名は折り返し、状態は短く出す（全文は読み上げ名にある）
+        <span className="flex flex-wrap items-center justify-between gap-x-2 px-3 py-2" style={{ background: GAME_COLOR[game] }}>
+          <span className="min-w-0 break-words text-[16px] font-bold leading-snug text-white">{item.title}</span>
+          <span className="shrink-0 text-[14px] font-bold" style={{ color: GOLD_ON_DARK }}>
+            {ops.done ? "確定" : ops.tiebreak ? "同点" : ops.pendingSeats.length > 0 ? "" : shown.reported > 0 ? `${shown.reported}/${shown.total}` : `${match.players.length}人`}
           </span>
         </span>
       ) : (
@@ -270,27 +382,29 @@ function MatchTile({ entry, ops, status, schedule, game, onOpen }: {
           <span className="shrink-0 text-[14px] font-bold" style={{ color: GOLD_ON_DARK }}>{status}</span>
         </span>
       )}
-      <span className={`grid gap-x-1 gap-y-0.5 px-1.5 pt-1.5 ${ops.done ? "grid-cols-1" : "grid-cols-1 min-[360px]:grid-cols-2"}`}>
+      <span className={`grid gap-x-1 gap-y-0.5 px-1.5 pt-1.5 ${ops.done || compact ? "grid-cols-1" : "grid-cols-1 min-[360px]:grid-cols-2"}`}>
         {players.map((p, i) => {
           const advanced = ops.done && !p.absent && p.rank != null && p.rank <= ops.passCount;
           const tint = advanced ? "#DDEFE5" : p.isMe ? "#FBF0D2" : undefined;
           const color = tint ? INK : dark ? "#E9E4D8" : INK;
           return (
-            <span key={i} className="flex h-9 min-w-0 items-center gap-1.5 rounded-[10px] px-1.5" style={{ background: tint }}>
+            // 幅の狭い札は、名前と持ち点が1行に入らないときに持ち点を次の行へ送る（名前を削らない）
+            <span key={i} className={`flex min-w-0 items-center gap-1.5 rounded-[10px] px-1.5 ${compact ? "min-h-9 flex-wrap py-1" : "h-9"}`} style={{ background: tint }}>
               {ops.done && <span className="w-4 shrink-0 text-center text-[14px] font-bold tabular-nums" style={{ color }}>{p.absent ? "—" : p.rank ?? "—"}</span>}
-              {/* 決勝の黒い札は、写真の無い人の印が沈むので白い地にのせる */}
-              <Avatar src={p.pictureUrl} name={p.displayName} size={26} style={dark && !tint ? { background: "#fff" } : undefined} />
-              <span className="min-w-0 flex-1 truncate text-[15px] font-bold" style={{ color }}>{p.displayName}{p.seed ? "（S）" : ""}</span>
-              <span className="shrink-0 text-[14px] font-bold tabular-nums" style={{ color }}>
+              {/* 決勝の黒い札は、写真の無い人の印が沈むので白い地にのせる。幅の狭い札の確定後は、着順と持ち点を優先して写真を省く */}
+              {!(compact && ops.done) && <Avatar src={p.pictureUrl} name={p.displayName} size={26} style={dark && !tint ? { background: "#fff" } : undefined} />}
+              <span className={`flex-1 truncate text-[15px] font-bold ${compact ? "min-w-[3em]" : "min-w-0"}`} style={{ color }}>{p.displayName}{p.seed ? "（S）" : ""}</span>
+              <span className={`shrink-0 text-[14px] font-bold tabular-nums ${compact ? "ml-auto" : ""}`} style={{ color }}>
                 {p.absent ? "欠席" : ops.done ? (p.points != null ? fmtPoints(p.points) : "") : ops.tiebreak ? (p.tied ? "同点" : "") : ops.reported(p) ? "申告" : ""}
               </span>
             </span>
           );
         })}
         {ops.pendingSeats.map((seat, i) => (
-          <span key={`s${i}`} className="flex h-9 min-w-0 items-center gap-1.5 px-1.5">
+          <span key={`s${i}`} className={`flex min-w-0 items-center gap-1.5 px-1.5 ${item.place ? "min-h-9 py-1" : "h-9"}`}>
             <span aria-hidden="true" className="h-[26px] w-[26px] shrink-0 rounded-full border-[1.5px] border-dashed" style={{ borderColor: dark ? "#8D897F" : "#9DB3A8" }} />
-            <span className="min-w-0 flex-1 truncate text-[14px]" style={{ color: dark ? "#E9E4D8" : MUTED }}>{schedule.seatText(seat)}</span>
+            {/* 麻雀の札（「予選A卓1の1位」）は、どの卓の何位かが切れないよう折り返す */}
+            <span className={`min-w-0 flex-1 text-[14px] ${item.place ? "break-words leading-tight" : "truncate"}`} style={{ color: dark ? "#E9E4D8" : MUTED }}>{schedule.seatText(seat)}</span>
           </span>
         ))}
       </span>
@@ -351,7 +465,9 @@ function Champion({ event, rules, podium, places, myPlace }: CsNewViewProps) {
             // ダーツは上の2つを矢にする（針が優勝者のほうを向く。下の2つは盤）
             <span key={i} aria-hidden="true" className="absolute opacity-90"
               style={{ left, top, transform: `translate(-50%, 0) rotate(${rules.game === "darts" && i < 2 ? [80, 190][i] : deg}deg)` }}>
-              {rules.game === "darts" && i < 2 ? <Dart size={48} /> : <GameMark game={rules.game} size={size as number} />}
+              {rules.game === "darts" && i < 2 ? <Dart size={48} />
+                : rules.game === "mahjong" ? <MahjongTile face={(["back", "發", "中", "白"] as TileFace[])[i]} size={(size as number) * 0.9} />
+                : <GameMark game={rules.game} size={size as number} />}
             </span>
           ))}
           <Laurel size={132}>
@@ -387,7 +503,7 @@ function Champion({ event, rules, podium, places, myPlace }: CsNewViewProps) {
   );
 }
 
-/** 帯の絵（ポーカーはカードとチップ、ダーツは盤と矢。ほかの種目は種目の印）。 */
+/** 帯の絵（ポーカーはカードとチップ、ダーツは盤と矢、麻雀は牌と点棒。ほかの種目は種目の印）。 */
 function BandArt({ game, final }: { game: CsGame; final: boolean }) {
   if (game === "darts") {
     // 矢は左下から、針の先が盤の中心に刺さる向き（決勝も同じ絵。枠が金になる）
@@ -399,6 +515,8 @@ function BandArt({ game, final }: { game: CsGame; final: boolean }) {
       </span>
     );
   }
+  // 麻雀は決勝も同じ絵（枠が金になる）
+  if (game === "mahjong") return <MahjongTableArt />;
   if (game !== "poker") return final ? <Trophy size={56} /> : <GameMark game={game} size={56} />;
   return (
     <svg width="96" height="64" viewBox="0 0 96 64" aria-hidden="true" className="shrink-0">
@@ -424,8 +542,8 @@ function BandArt({ game, final }: { game: CsGame; final: boolean }) {
 }
 
 /** 試合の画面: 戻る・見出し・状態 → 帯 → この試合の○人（自分が一番上。申告のボタンは自分の枠の中）→ 進む先。 */
-function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions, nextMine, onBack, onAbsent }: {
-  entry: Entry; ops: MatchOps; schedule: CsSchedule; game: CsGame; rules: GameCsRules; busy: boolean;
+function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, actions, nextMine, onBack, onAbsent }: {
+  entry: Entry; ops: MatchOps; schedule: CsSchedule; game: CsGame; rules: GameCsRules; busy: boolean; w: Words;
   notices: React.ReactNode; actions: React.ReactNode; onBack: () => void;
   /** この試合が確定したあとの、自分の次の試合 */
   nextMine?: { title: string; onOpen: () => void };
@@ -439,7 +557,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
   const rows = ops.done ? [...indexed].sort((a, b) => (a.p.rank ?? 99) - (b.p.rank ?? 99))
     : [...indexed.filter((x) => x.p.isMe), ...indexed.filter((x) => !x.p.isMe)];
   const seats = match.players.length + ops.pendingSeats.length;
-  const status = ops.done ? "確定" : ops.tiebreak ? "同点" : ops.pendingSeats.length > 0 ? "勝ち上がり待ち" : reported > 0 ? "対戦中" : "これから";
+  const status = ops.done ? "確定" : ops.tiebreak ? "同点" : ops.pendingSeats.length > 0 ? "勝ち上がり待ち" : reported > 0 ? w.playing : "これから";
   const dest = ops.final ? null : schedule.destOf(match.matchId);
   const final = item.final;
   const ink = final ? "#fff" : INK;
@@ -455,7 +573,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
   // 確定前は、自分の行を金の枠にして、案内と申告のボタンをその中に出す
   const mine = !ops.done ? rows.find((x) => x.p.isMe) : undefined;
   return (
-    <section aria-label="試合" className={`flex min-w-0 flex-col gap-4 ${final ? "-mx-4 px-4 pb-6 pt-2" : ""}`}
+    <section aria-label={w.unit} className={`flex min-w-0 flex-col gap-4 ${final ? "-mx-4 px-4 pb-6 pt-2" : ""}`}
       style={final ? { background: `linear-gradient(180deg, #2A251E 0%, ${FINAL_BG} 100%)` } : undefined}>
       <button type="button" onClick={onBack} className="-mb-2 flex h-11 items-center gap-1 self-start pr-3 text-[16px] font-bold" style={{ color: ink }}>
         <span aria-hidden="true" className="text-[22px] leading-none">‹</span>大会
@@ -463,15 +581,16 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
       <header className="flex items-center gap-3">
         {final ? <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full" style={{ background: FINAL_GOLD }}><Trophy size={28} /></span> : <GameMark game={game} />}
         <div className="min-w-0 flex-1">
-          <h2 className="break-words text-[22px] font-bold leading-tight" style={final ? { ...serif, color: "#F0C75E", fontSize: 28, fontWeight: 900 } : { color: INK }}>{item.title}</h2>
+          <h2 className="break-words text-[22px] font-bold leading-tight" style={final ? { ...serif, color: "#F0C75E", fontSize: 28, fontWeight: 900 } : { color: INK }}>{bigTitle(item)}</h2>
           <p className="text-[15px]" style={{ color: muted }}>
-            {final ? "この試合の1位が優勝" : `${item.title === match.label ? "" : `${round.label}・`}${ops.advance}`}
+            {final ? `この${w.unit}の1位が優勝`
+              : `${item.place ? (item.place.of > 1 && !item.place.guessed ? `${item.place.turn}回目・` : "") : item.title === match.label ? "" : `${round.label}・`}${ops.advance}`}
           </p>
         </div>
         <span className="shrink-0 rounded-full px-3 py-1.5 text-[14px] font-bold"
           style={ops.done ? { background: "#DDEFE5", color: "#1F7A4D" } : ops.tiebreak ? { background: "#FBF0D2", color: "#5E4A14" } : { background: "#DEE7E2", color: INK }}>{status}</span>
       </header>
-      {nextMine && <Button variant="primary" className="!whitespace-normal" onClick={nextMine.onOpen}>あなたの次の試合（{nextMine.title}）をひらく</Button>}
+      {nextMine && <Button variant="primary" className="!whitespace-normal" onClick={nextMine.onOpen}>あなたの次の{w.unit}（{nextMine.title}）をひらく</Button>}
       {final ? <div className="overflow-hidden rounded-[24px] bg-white empty:hidden">{notices}</div> : notices}
       <div className="rounded-[26px] p-2 shadow-[0_6px_14px_rgba(11,35,24,.2)]" style={{ background: final ? "#8A6A12" : BAND_FRAME[game] }}>
         <div className="rounded-[19px] border border-white/25 px-4 py-4 text-white" style={{ background: final ? FINAL_BG : GAME_COLOR[game] }}>
@@ -508,7 +627,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
         <p className="text-[15px]" style={{ color: muted }}>席はサイコロで決めます。</p>
       )}
       <div className="flex flex-col gap-2">
-        <h3 className="text-[18px] font-bold" style={{ color: ink }}>この試合の{seats}人</h3>
+        <h3 className="text-[18px] font-bold" style={{ color: ink }}>この{w.unit}の{seats}人</h3>
         {mine && (
           <div className="rounded-[20px] border-2 px-4 pb-4 pt-3" style={{ background: "#FBF0D2", borderColor: FINAL_GOLD }}>
             <div data-cs-row data-advanced="false" className="flex items-center gap-3">

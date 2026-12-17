@@ -97,15 +97,66 @@ const D_NEXT: Record<string, unknown> = {
   advance: dev(qDone, m("s5", "準決勝A卓", [p("田中"), p("山田 太郎"), p("佐藤"), p("高橋")]), m("s6", "準決勝B卓", [p("渡辺"), p("中村"), p("加藤"), p("吉田")]), df),
 };
 
+// 麻雀（&game=mahjong）: 16人。予選4卓（A卓・B卓で2回ずつ）→ 準決勝2卓 → 決勝卓。持ち点の合計は10万点
+const at = (table: "A" | "B", turn: number) => ({ place: { table, turn } });
+const mev = (t: Record<string, unknown>, over = {}) => ({ ...ev(null, null, null), name: "麻雀チャンピオンシップ", eventDate: "2026-12-19", capacity: 16, confirmedCount: 16,
+  rounds: [{ type: "prelim", label: "予選", advanceCount: 2, matches: [t.a1, t.b1, t.a2, t.b2] },
+    { type: "prelim", label: "準決勝", advanceCount: 2, matches: [t.sa, t.sb] }, { type: "final", label: "決勝", advanceCount: 1, matches: [t.f] }], ...over });
+const MN = { a1: ["山田 太郎", "田中", "鈴木", "佐藤"], b1: ["高橋", "渡辺", "中村", "伊藤 健太郎左衛門"], a2: ["小林", "加藤", "山本", "吉田"], b2: ["松本", "木村", "井上", "清水"] };
+const MP = { a1: [38000, 27000, 20000, 15000], b1: [41200, 26300, 19500, 13000], a2: [36400, 30100, 21000, 12500], b2: [42100, 29400, 17300, 11200] };
+const mq = (id: keyof typeof MN, players: unknown[], over = {}) => m(id, `予選${id[0].toUpperCase()}卓${id[1]}`, players, { ...at(id[0].toUpperCase() as "A" | "B", Number(id[1])), ...over });
+const mStart = { a1: mq("a1", MN.a1.map((n) => p(n))), b1: mq("b1", MN.b1.map((n) => p(n))), a2: mq("a2", MN.a2.map((n) => p(n))), b2: mq("b2", MN.b2.map((n) => p(n))),
+  sa: m("sa", "準決勝A卓", [], { ...at("A", 1), pendingSeats: seats("予選A卓1", "予選B卓1") }), sb: m("sb", "準決勝B卓", [], { ...at("B", 1), pendingSeats: seats("予選A卓2", "予選B卓2") }),
+  f: m("f", "決勝卓", [], { ...at("A", 1), advanceCount: 1, pendingSeats: seats("準決勝A卓", "準決勝B卓") }) };
+const mDoneQ = Object.fromEntries((Object.keys(MN) as (keyof typeof MN)[]).map((id) => [id, mq(id, MN[id].map((n, i) => p(n, MP[id][i], i + 1)), { status: "completed" })]));
+const mSa = (players: unknown[], over = {}) => m("sa", "準決勝A卓", players, { ...at("A", 1), ...over });
+const mSb = (players: unknown[], over = {}) => m("sb", "準決勝B卓", players, { ...at("B", 1), ...over });
+const SA = ["山田 太郎", "田中", "高橋", "渡辺"], SB = ["小林", "加藤", "松本", "木村"];
+const mDoneS = { sa: mSa([p("田中", 35000, 1), p("山田 太郎", 34600, 2), p("高橋", 20400, 3), p("渡辺", 10000, 4)], { status: "completed" }),
+  sb: mSb([p("小林", 40000, 1), p("加藤", 30000, 2), p("松本", 20000, 3), p("木村", 10000, 4)], { status: "completed" }) };
+const mF = (players: unknown[], over = {}) => m("f", "決勝卓", players, { ...at("A", 1), advanceCount: 1, ...over });
+const mChamp = (name: string) => ({ status: "finished", champion: { displayName: name, pictureUrl: "" }, podium: null });
+const M: Record<string, unknown> = {
+  start: mev(mStart),
+  one: mev({ ...mStart, a1: mq("a1", [p("山田 太郎", 38000), p("田中", 27000), p("鈴木"), p("佐藤")]) }),
+  mismatch: mev({ ...mStart, a1: mq("a1", [p("山田 太郎", 38000), p("田中", 27000), p("鈴木", 20000), p("佐藤", 14000)], { totalMismatch: 99000 }) }),
+  tie: mev({ ...mStart, a1: mq("a1", [p("田中", 40000, 1), p("山田 太郎", 25000, 2, { tied: true }), p("鈴木", 25000, 2, { tied: true, tiebreakPending: true }), p("佐藤", 10000, 4)],
+    { status: "tiebreak", tiebreakMine: true, tiebreakRound: 1, tiebreakSubmitted: false, tieRankOptions: [2, 3], rankConflict: false }) }),
+  absent: mev({ ...mStart, a1: mq("a1", [p("山田 太郎", 38000), p("田中", 27000), p("鈴木"), p("佐藤", null, null, { absent: true })]) }),
+  mid: mev({ ...mStart, ...mDoneQ, sa: mSa([p("山田 太郎"), p("田中", 35000), p("高橋"), p("渡辺")]), sb: mSb(SB.map((n) => p(n))) }),
+  redo: mev({ ...mStart, ...mDoneQ, a1: { ...mDoneQ.a1, players: [p("山田 太郎", 50000, 1), p("田中", 30000, 2), p("鈴木", 20000, 3), p("佐藤", null, 4, { absent: true })],
+    redoRequest: { mine: false, displayName: "佐藤", requestedAt: AT, points: 30000 } }, sa: mSa(SA.map((n) => p(n)), { waitingUpstreamRedo: true }), sb: mSb(SB.map((n) => p(n))) }),
+  final: mev({ ...mDoneQ, ...mDoneS, f: mF([p("山田 太郎"), p("小林", 18300), p("加藤"), p("田中", 30500)]) }),
+  done: mev({ ...mDoneQ, ...mDoneS, f: mF([p("山田 太郎", 41200, 1), p("小林", 30500, 2), p("加藤", 18300, 3), p("田中", 10000, 4)], { status: "completed" }) }, mChamp("山田 太郎")),
+  lost: mev({ ...mDoneQ, a1: mq("a1", [p("田中", 38000, 1), p("鈴木", 27000, 2), p("山田 太郎", 20000, 3), p("佐藤", 15000, 4)], { status: "completed" }),
+    sa: mSa([p("田中", 35000, 1), p("鈴木", 34600, 2), p("高橋", 20400, 3), p("渡辺", 10000, 4)], { status: "completed" }), sb: mDoneS.sb,
+    f: mF([p("小林", 41200, 1), p("田中", 30500, 2), p("加藤", 18300, 3), p("鈴木", null, 4, { absent: true })], { status: "completed" }) }, mChamp("小林")),
+  // place の無い確定ずみのCS（卓名は前の付け方のまま。並び順で A卓・B卓に振る）
+  noplace: { ...mev(mStart), rounds: [
+    { type: "prelim", label: "準々決勝", advanceCount: 2, matches: (Object.keys(MN) as (keyof typeof MN)[]).map((id, i) => m(id, `準々決勝${"ABCD"[i]}卓`, MN[id].map((n) => p(n)), { place: null })) },
+    { type: "prelim", label: "準決勝", advanceCount: 2, matches: [m("sa", "準決勝A卓", [], { pendingSeats: seats("準々決勝A卓", "準々決勝B卓") }), m("sb", "準決勝B卓", [], { pendingSeats: seats("準々決勝C卓", "準々決勝D卓") })] },
+    { type: "final", label: "決勝", advanceCount: 1, matches: [m("f", "決勝卓", [], { advanceCount: 1, pendingSeats: seats("準決勝A卓", "準決勝B卓") })] }] },
+  // 端数（3卓）・卓ごとに違う通過人数・シード・管理者が付けた長い卓名・長い名前
+  odd: { ...mev(mStart), confirmedCount: 13, rounds: [
+    { type: "prelim", label: "予選", advanceCount: 2, matches: [mq("a1", MN.a1.map((n) => p(n)), { advanceCount: 1 }), mq("b1", MN.b1.map((n) => p(n))),
+      m("a2", "クリスマス特別エキシビション卓", [p("小林"), p("加藤"), p("山本"), p("松本 ジョナサン 翔太郎")], { ...at("A", 2), advanceCount: 1 })] },
+    { type: "final", label: "決勝", advanceCount: 1, matches: [m("f", "決勝卓", [p("吉田", null, null, { seed: true })],
+      { ...at("A", 1), advanceCount: 1, pendingSeats: ["予選A卓1 1位", "予選B卓1 1位", "クリスマス特別エキシビション卓 1位"] })] }] },
+};
+// s=advance: 予選A卓1に申告ずみ → 確定して準決勝A卓へ
+M.advance = M.one;
+const M_NEXT: Record<string, unknown> = { advance: mev({ ...mStart, ...mDoneQ, sa: mSa(SA.map((n) => p(n))), sb: mSb(SB.map((n) => p(n))) }) };
+
 export default function Page() {
   // 本番では出さない（develop 専用の検証ツールと同じガード）
   if (isProduction()) notFound();
-  const [game, setGame] = useState<"poker" | "darts" | null>(null);
+  const [game, setGame] = useState<"poker" | "darts" | "mahjong" | null>(null);
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     const key = q.get("s") ?? "start";
-    const game = q.get("game") === "darts" ? "darts" : "poker";
-    const [first, next] = game === "darts" ? [D, D_NEXT] : [S, NEXT];
+    const g = q.get("game");
+    const game = g === "darts" || g === "mahjong" ? g : "poker";
+    const [first, next] = game === "darts" ? [D, D_NEXT] : game === "mahjong" ? [M, M_NEXT] : [S, NEXT];
     const api = `/api/${game}/cs`;
     let gets = 0;
     const originalFetch = window.fetch;
@@ -133,7 +184,7 @@ export default function Page() {
     const open = q.get("open");
     const timer = open ? setTimeout(() => {
       const buttons = [...document.querySelectorAll("button")];
-      (buttons.find((b) => (open === "players" ? b.textContent?.startsWith("選手") : open === "me" ? b.textContent === "試合をひらく" : b.getAttribute("aria-label")?.startsWith(open))) as HTMLButtonElement | undefined)?.click();
+      (buttons.find((b) => (open === "players" ? b.textContent?.startsWith("選手") : open === "me" ? b.textContent === "試合をひらく" || b.textContent === "卓をひらく" : b.getAttribute("aria-label")?.startsWith(open))) as HTMLButtonElement | undefined)?.click();
     }, 1200) : undefined;
     return () => {
       if (timer !== undefined) clearTimeout(timer);

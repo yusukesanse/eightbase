@@ -16,19 +16,21 @@ const event = (players: unknown[], over: Record<string, unknown> = {}, matchOver
     { type: "final", label: "決勝", advanceCount: 1, matches: [{ matchId: "F", label: "決勝卓", status: "reporting", pendingSeats: ["予選A卓 1位"], players: [] }] }],
   ...over,
 });
+let unit = "試合";
 const mockGet = (ev: unknown, game: string) => {
+  unit = game === "mahjong" ? "卓" : "試合";
   global.fetch = jest.fn(async (url: string) => ({ ok: true, json: async () =>
     url === `/api/${game}/cs` ? { event: ev, entered: true } : { success: true } })) as jest.Mock;
 };
-// 新しい画面の種目（CS_NEW_VIEW_GAMES）は、選手の行と欠席の操作が試合の画面にある。「あなたの卓」から試合をひらいて、その画面を返す
+// 新しい画面の種目（CS_NEW_VIEW_GAMES）は、選手の行と欠席の操作が試合の画面（麻雀は卓の画面）にある。「あなたの卓」からひらいて、その画面を返す
 const myTable = async () => {
-  const opened = screen.queryByRole("region", { name: "試合" });
+  const opened = screen.queryByRole("region", { name: unit });
   if (opened) return opened;
   const card = await screen.findByRole("region", { name: "あなたの卓" });
-  const open = within(card).queryByRole("button", { name: "試合をひらく" });
+  const open = within(card).queryByRole("button", { name: `${unit}をひらく` });
   if (!open) return card;
   fireEvent.click(open);
-  return screen.getByRole("region", { name: "試合" });
+  return screen.getByRole("region", { name: unit });
 };
 const sentBody = () => JSON.parse((fetch as jest.Mock).mock.calls.find(([url]) => String(url).endsWith("/cs/match"))![1].body);
 
@@ -41,8 +43,9 @@ test.each(["mahjong", "poker", "darts"] as const)("%s: 自分が申告済みな�
   expect(within(card).getAllByRole("button", { name: /を欠席にする$/ }).map((b) => b.getAttribute("aria-label")))
     .toEqual(["来ない人を欠席にする", "もう一人を欠席にする"]);
   fireEvent.click(within(card).getByRole("button", { name: "来ない人を欠席にする" }));
-  // 新しい画面の種目（ポーカー・ダーツ）は「卓」を「試合」と呼ぶ。ほかの種目は今の文言のまま
-  expect(screen.getByText(`来ない人さんを欠席にします。欠席の人はこの${CS_NEW_VIEW_GAMES.includes(game) ? "試合" : "卓"}で最下位になります`)).toBeInTheDocument();
+  // 新しい画面でも麻雀は「卓」と呼ぶ。ポーカー・ダーツは「卓」を「試合」と呼ぶ
+  expect(CS_NEW_VIEW_GAMES).toContain(game);
+  expect(screen.getByText(`来ない人さんを欠席にします。欠席の人はこの${game === "mahjong" ? "卓" : "試合"}で最下位になります`)).toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalledWith(`/api/${game}/cs/match`, expect.anything());
   fireEvent.click(screen.getByRole("button", { name: "欠席にする" }));
   await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "absent", targetIndex: 2, absent: true, expectedStatus: "reporting" }));

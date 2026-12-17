@@ -32,7 +32,7 @@ export interface PubCsMatch {
   loserAdvances?: boolean;
   pendingSeats: string[];
   /** 麻雀の卓と回（A卓・B卓の何回目か）。別ブランチで追加中なので、無いデータも受ける */
-  place?: { table: "A" | "B"; turn: number };
+  place?: { table: "A" | "B"; turn: number } | null;
   /** 同点の追加勝負（ポーカーの追加ハンド）で自分が対象のとき true。麻雀は常に false */
   tiebreakMine?: boolean;
   /** 対象者だけ: 今の回の追加勝負の値を送ったか */

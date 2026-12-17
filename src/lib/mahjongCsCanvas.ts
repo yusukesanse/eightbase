@@ -1,7 +1,7 @@
 /** CS編成キャンバスの純関数（4種目共通。席数はルール表から。省略時は麻雀） */
 import { MAHJONG_CS_RULES, type GameCsRules } from "./gameCsRules";
 import { validAdvance } from "./mahjongCsBracket";
-import type { MahjongCsCanvasTable, MahjongCsEntrant, MahjongCsEvent, MahjongCsRound, MahjongCsSeat } from "@/types";
+import type { MahjongCsCanvasTable, MahjongCsEntrant, MahjongCsEvent, MahjongCsPlace, MahjongCsRound, MahjongCsSeat } from "@/types";
 
 export function classifyWheel(e: { deltaX: number; deltaY: number; deltaMode: number; ctrlKey: boolean; metaKey: boolean }): "zoom-pinch" | "pan" | "zoom-wheel" {
   if (e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY))) return "zoom-wheel";
@@ -38,6 +38,50 @@ function tableLetter(index: number): string {
     result = String.fromCharCode(65 + (n - 1) % 26) + result;
   }
   return result;
+}
+
+/** 何回目かの上限。サーバーの下書きの検証（gameCs/admin.ts）と同じ値を使う。 */
+export const MAX_TURN = 50;
+
+/** 卓と順番の値として正しいか（実物の卓がある種目だけ・turn は 1〜MAX_TURN の整数） */
+export function validPlace(value: unknown, rules: GameCsRules = MAHJONG_CS_RULES): value is MahjongCsPlace {
+  if (typeof value !== "object" || value === null) return false;
+  const { table, turn } = value as Record<string, unknown>;
+  return !!rules.physicalTables?.some((t) => t === table)
+    && typeof turn === "number" && Number.isInteger(turn) && turn >= 1 && turn <= MAX_TURN;
+}
+
+/**
+ * 同じ段の卓（左から順）に卓と順番を割り当てる。手で直した枠を先に取り、残りは左から空いている最小の枠（A1→B1→A2→B2…）へ。
+ * 同じ枠を2卓に指定していたら errors に足す。
+ */
+function assignPlaces(roundLabel: string, group: MahjongCsCanvasTable[], rules: GameCsRules, errors: string[]): Map<string, MahjongCsPlace> {
+  const physical = rules.physicalTables!;
+  const key = (p: MahjongCsPlace) => `${p.table}${p.turn}`;
+  const out = new Map<string, MahjongCsPlace>();
+  const taken = new Set<string>();
+  const duplicated = new Set<string>();
+  for (const t of group) {
+    if (!validPlace(t.place, rules)) continue;
+    const place = { table: t.place.table, turn: t.place.turn };
+    if (taken.has(key(place)) && !duplicated.has(key(place))) {
+      duplicated.add(key(place));
+      errors.push(`${roundLabel}: ${place.table}卓${place.turn}回目が重なっています`);
+    }
+    taken.add(key(place));
+    out.set(t.id, place);
+  }
+  let slot = 0;
+  for (const t of group) {
+    if (out.has(t.id)) continue;
+    let place: MahjongCsPlace;
+    do {
+      place = { table: physical[slot % physical.length], turn: Math.floor(slot / physical.length) + 1 };
+      slot++;
+    } while (taken.has(key(place)));
+    out.set(t.id, place);
+  }
+  return out;
 }
 
 export function canvasToRounds(tables: MahjongCsCanvasTable[], rules: GameCsRules = MAHJONG_CS_RULES): { rounds: MahjongCsRound[]; errors: string[] } {
@@ -84,7 +128,7 @@ export function canvasToRounds(tables: MahjongCsCanvasTable[], rules: GameCsRule
     levels.set(depth, [...(levels.get(depth) ?? []), t]);
   }
   const maxDepth = Math.max(...levels.keys());
-  const toMatch = (t: MahjongCsCanvasTable, matchLabel: string) => {
+  const toMatch = (t: MahjongCsCanvasTable, matchLabel: string, place?: MahjongCsPlace) => {
     const seats: MahjongCsSeat[] = [];
     for (const source of tables.filter((s) => s.to === t.id).sort(leftOrder)) {
       if (!validAdvance(source.advanceCount)) continue;
@@ -100,15 +144,26 @@ export function canvasToRounds(tables: MahjongCsCanvasTable[], rules: GameCsRule
     if (seats.length > rules.maxSeats) errors.push(`${matchLabel}: 席が足りません（${seats.length}名入ります）`);
     while (seats.length < rules.minSeats) seats.push(null);
     if (!validAdvance(t.advanceCount)) errors.push(`${matchLabel}: 勝ち抜け人数は1〜3名にしてください`);
-    return { matchId: t.id, label: matchLabel, players: [], status: "reporting" as const, seats, advanceCount: t.advanceCount };
+    return { matchId: t.id, label: matchLabel, players: [], status: "reporting" as const, seats, advanceCount: t.advanceCount,
+      ...(place ? { place } : {}) };
   };
   const rounds: MahjongCsRound[] = [...levels.keys()].sort((a, b) => b - a).map((depth) => {
-    const label = depth === 0 ? "決勝" : depth === 1 ? "準決勝" : depth === 2 ? "準々決勝"
+    // 実物の卓がある種目（麻雀）で段が3つのときは、最初の段を「準々決勝」ではなく「予選」と呼ぶ
+    const label = depth === 0 ? "決勝" : depth === 1 ? "準決勝"
+      : depth === 2 ? (rules.physicalTables && maxDepth === 2 ? "予選" : "準々決勝")
       : maxDepth === 3 ? "予選" : `予選${maxDepth - depth + 1}回戦`;
     const group = levels.get(depth)!.sort(leftOrder);
+    // 実物の卓がある種目は、卓名を左右順ではなく「どの卓で何回目か」から作る（全卓が1回目なら回数は付けない）
+    const places = rules.physicalTables ? assignPlaces(label, group, rules, errors) : null;
+    const firstTurnOnly = !!places && [...places.values()].every((p) => p.turn === 1);
+    const autoName = (t: MahjongCsCanvasTable, index: number) => {
+      if (group.length === 1) return `${label}卓`;
+      const place = places?.get(t.id);
+      return place ? `${label}${place.table}卓${firstTurnOnly ? "" : place.turn}` : `${label}${tableLetter(index)}卓`;
+    };
     return {
       type: depth === 0 ? "final" : "prelim", label, advanceCount: group[0].advanceCount,
-      matches: group.map((t, index) => toMatch(t, t.name ?? `${label}${group.length === 1 ? "" : tableLetter(index)}卓`)),
+      matches: group.map((t, index) => toMatch(t, t.name ?? autoName(t, index), places?.get(t.id))),
     };
   });
   // 3位決定戦は決勝の直前のラウンドに置く（最後のラウンド＝決勝のまま）
@@ -119,7 +174,18 @@ export function canvasToRounds(tables: MahjongCsCanvasTable[], rules: GameCsRule
     });
   }
   const labels = new Map<string, number>();
-  for (const match of rounds.flatMap(round => round.matches)) labels.set(match.label, (labels.get(match.label) ?? 0) + 1);
+  for (const round of rounds) {
+    // 同じ枠に重なった卓どうしは自動名も同じになる。原因は枠の重なり（上でエラー済み）なので、自動名は1つとして数える
+    const autoPlaces = new Set<string>();
+    for (const match of round.matches) {
+      if (match.place && byId.get(match.matchId)?.name === undefined) {
+        const key = `${match.place.table}${match.place.turn}`;
+        if (autoPlaces.has(key)) continue;
+        autoPlaces.add(key);
+      }
+      labels.set(match.label, (labels.get(match.label) ?? 0) + 1);
+    }
+  }
   for (const [label, count] of labels) if (count > 1) errors.push(`「${label}」という卓名が重複しています`);
   return { rounds, errors };
 }
@@ -129,6 +195,24 @@ export function tableLabels(tables: MahjongCsCanvasTable[], rules: GameCsRules =
   return rounds.length > 0
     ? new Map(rounds.flatMap((round) => round.matches.map((match) => [match.matchId, match.label] as const)))
     : new Map([...tables].sort(leftOrder).map((table, index) => [table.id, table.name ?? `卓${tableLetter(index)}`]));
+}
+
+/**
+ * 卓ごとの「どの卓で何回目か」（実物の卓がある種目だけ）。図が正しければ確定時と同じ計算、
+ * 編集の途中（段が決まらない間）は手で直した卓だけを返す。
+ */
+export function tablePlaces(tables: MahjongCsCanvasTable[], rules: GameCsRules = MAHJONG_CS_RULES): Map<string, MahjongCsPlace> {
+  if (!rules.physicalTables) return new Map();
+  const { rounds } = canvasToRounds(tables, rules);
+  return rounds.length > 0
+    ? new Map(rounds.flatMap((round) => round.matches.flatMap((match) => (match.place ? [[match.matchId, match.place] as const] : []))))
+    : new Map(tables.flatMap((table) => (validPlace(table.place, rules) ? [[table.id, table.place] as const] : [])));
+}
+
+/** 卓ごとの「同じ段の卓数」。図が途中で段が決まらない間は空。 */
+export function roundSizes(tables: MahjongCsCanvasTable[], rules: GameCsRules = MAHJONG_CS_RULES): Map<string, number> {
+  return new Map(canvasToRounds(tables, rules).rounds
+    .flatMap((round) => round.matches.map((match) => [match.matchId, round.matches.length] as const)));
 }
 
 export function unplacedIds(draft: CanvasDraft, entrantIds: string[]): string[] {
@@ -202,6 +286,16 @@ export function renameTable(d: CanvasDraft, id: string, name: string): CanvasDra
     if (trimmed) table.name = trimmed;
     else delete table.name;
   }
+  return next;
+}
+
+/** 卓と順番を手で直す。null は自動に戻す（フィールドごと消す）。不正な値は何もしない。 */
+export function setTablePlace(d: CanvasDraft, id: string, place: MahjongCsPlace | null, rules: GameCsRules = MAHJONG_CS_RULES): CanvasDraft {
+  const next = clone(d);
+  const table = next.tables.find((t) => t.id === id);
+  if (!table) return next;
+  if (place === null) delete table.place;
+  else if (validPlace(place, rules)) table.place = { table: place.table, turn: place.turn };
   return next;
 }
 

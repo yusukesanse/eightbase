@@ -140,6 +140,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
             { tied: !!tb?.tiebreakLevel[p.lineUserId],
               values: m.status === "completed" && rules.game !== "mahjong" && !winner ? p.tiebreakPoints?.filter((v) => v != null) : undefined })),
           ...(typeof m.advanceCount === "number" ? { advanceCount: m.advanceCount } : {}),
+          // どの卓で何回目か（麻雀だけ。これが入る前に確定したCSは null）。他種目の応答にはキーを足さない
+          ...(rules.physicalTables ? { place: m.place ?? null } : {}),
           pendingSeats: (m.seats ?? []).flatMap((seat) =>
             seat?.kind === "ticket" && typeof seat.fromMatchId === "string" && !seat.lineUserId
               ? [ticketLabel(event.rounds, seat.fromMatchId, seat.place, winner)] : []),

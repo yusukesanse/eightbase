@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import CsBracketCanvas, { arrowPath } from "@/components/admin/mahjongCs/CsBracketCanvas";
 import type { CanvasDraft } from "@/lib/mahjongCsCanvas";
+import { POKER_CS_RULES } from "@/lib/gameCsRules";
 
 function draft(): CanvasDraft {
   return { seedUserIds: [], tables: [
@@ -546,4 +547,82 @@ test.each([true, false])("Safariピンチは開始倍率からカーソル基準
   expect(safariGesture(frame, "gesturestart", 1).defaultPrevented).toBe(false);
   expect(safariGesture(frame, "gesturechange", 1.2).defaultPrevented).toBe(false);
   expect(safariGesture(frame, "gestureend", 1.2).defaultPrevented).toBe(false);
+});
+
+describe("卓と順番（A卓・B卓の何回目か）", () => {
+  const manual = (): CanvasDraft => ({ seedUserIds: [], tables: [
+    { ...draft().tables[0], place: { table: "B", turn: 2 } }, draft().tables[1],
+  ] });
+
+  test("自動の割り当てを表示し、選ぶと手で直した値として保存する", () => {
+    const { onChange } = setup();
+    const select = screen.getByRole("combobox", { name: "準決勝卓の卓と順番" }) as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(select.selectedOptions[0].textContent).toBe("自動（A卓・1回目）");
+    expect(within(select).getByRole("option", { name: "B卓・1回目" })).toBeTruthy();
+    fireEvent.change(select, { target: { value: "B1" } });
+    const next = onChange.mock.calls[0][0] as CanvasDraft;
+    expect(next.tables[0].place).toEqual({ table: "B", turn: 1 });
+    expect(next.tables[1]).not.toHaveProperty("place");
+  });
+
+  test("手で直した卓は値を表示し、「自動に戻す」で place が消える", () => {
+    const { onChange } = setup(manual());
+    const select = screen.getByRole("combobox", { name: "準決勝卓の卓と順番" }) as HTMLSelectElement;
+    expect(select.selectedOptions[0].textContent).toBe("B卓・2回目");
+    fireEvent.change(select, { target: { value: "" } });
+    expect(within(select).getByRole("option", { name: "自動に戻す" })).toBeTruthy();
+    expect((onChange.mock.calls[0][0] as CanvasDraft).tables[0]).not.toHaveProperty("place");
+  });
+
+  test("選択欄を押しても卓のドラッグ・改名・席のクリックは始まらない", () => {
+    const onZoneClick = jest.fn();
+    const { onChange, props, rerender } = setup();
+    rerender(<CsBracketCanvas {...props} onZoneClick={onZoneClick} />);
+    const select = screen.getByRole("combobox", { name: "準決勝卓の卓と順番" });
+    pointer(select, "pointerdown", 100, 100);
+    pointer(window, "pointermove", 200, 200);
+    pointer(window, "pointerup", 200, 200, 1, 0);
+    fireEvent.click(select);
+    fireEvent.doubleClick(select);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onZoneClick).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox", { name: "卓名を編集" })).toBeNull();
+  });
+
+  test("選択肢はその段の卓数までに絞り、保存済みの値が範囲を超えていても選択肢に残す", () => {
+    const t = (id: string, to: string | null, x: number, extra: object = {}) => ({ id, x, y: 0, advanceCount: 1, to, playerIds: [], ...extra });
+    // 4卓 → 2卓 → 1卓（図全体は7卓）
+    setup({ seedUserIds: [], tables: [t("f", null, 0), t("s0", "f", 0), t("s1", "f", 1, { place: { table: "B", turn: 6 } }),
+      ...[0, 1, 2, 3].map((i) => t(`p${i}`, `s${Math.floor(i / 2)}`, i))] });
+    const options = (name: string) => within(screen.getByRole("combobox", { name })).getAllByRole("option").map((o) => o.textContent);
+    expect(options("予選A卓1の卓と順番")).toEqual(["自動（A卓・1回目）",
+      ...[1, 2, 3, 4].flatMap((n) => [`A卓・${n}回目`, `B卓・${n}回目`])]);
+    expect(options("決勝卓の卓と順番")).toEqual(["自動（A卓・1回目）", "A卓・1回目", "B卓・1回目"]);
+    const saved = screen.getByRole("combobox", { name: "準決勝B卓6の卓と順番" }) as HTMLSelectElement;
+    expect(options("準決勝B卓6の卓と順番")).toEqual(["自動に戻す", "A卓・1回目", "B卓・1回目", "A卓・2回目", "B卓・2回目", "B卓・6回目"]);
+    expect(saved.selectedOptions[0].textContent).toBe("B卓・6回目");
+  });
+
+  test("図が途中（決勝が2卓）のときは、手で直していない卓は「自動」とだけ出す", () => {
+    setup({ seedUserIds: [], tables: draft().tables.map((table) => ({ ...table, to: null })) });
+    const select = screen.getByRole("combobox", { name: "卓Aの卓と順番" }) as HTMLSelectElement;
+    expect(select.selectedOptions[0].textContent).toBe("自動");
+    // 段が決まらない間は、図全体の卓数まで選べる（今までどおり）
+    expect(within(select).getByRole("option", { name: "B卓・2回目" })).toBeTruthy();
+  });
+
+  test("閲覧だけのときは表示のみ", () => {
+    setup(manual(), false);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByText("B卓・2回目")).toBeTruthy();
+    expect(screen.getByText("A卓・1回目")).toBeTruthy();
+  });
+
+  test("実物の卓を持たない種目（ポーカー）には出さない", () => {
+    const { props, rerender } = setup();
+    rerender(<CsBracketCanvas {...props} rules={POKER_CS_RULES} />);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText(/回目/)).toBeNull();
+  });
 });

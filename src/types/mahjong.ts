@@ -369,6 +369,9 @@ export interface MahjongCsMatchPlayer {
   absentBy?: string;
 }
 
+/** 実物の卓（A卓・B卓）のどちらで、何回目（1始まり）に対局するか。麻雀だけ */
+export interface MahjongCsPlace { table: "A" | "B"; turn: number }
+
 /** CSの1試合（1卓=1半荘） */
 export interface MahjongCsMatch {
   matchId: string;
@@ -377,6 +380,8 @@ export interface MahjongCsMatch {
   status: MahjongCsMatchStatus;
   seats?: MahjongCsSeat[];
   advanceCount?: number;   // 未設定ならラウンドの値を使う
+  /** 確定時に計算した卓と順番。麻雀だけ（これが入る前に確定したCSには無い） */
+  place?: MahjongCsPlace;
   /** 勝者の申告（申告者の lineUserId → 勝ったと申告した人）。ビリヤードだけ */
   claims?: Record<string, string>;
   /**
@@ -416,6 +421,7 @@ export interface MahjongCsCanvasTable {
   to: string | null;     // 矢印の先の卓 id。null = 矢印なし
   loserTo?: string | null; // 敗者の矢印の先（3位決定戦）。ビリヤードだけ。他種目は書かない
   playerIds: string[];   // 直接置いた人（シード含む）。順序 = 席順
+  place?: MahjongCsPlace; // 手で直した卓と順番だけを書く。無ければ自動（左から A1→B1→A2→B2…）。麻雀だけ
 }
 export interface MahjongCsCanvas { tables: MahjongCsCanvasTable[] }
 
