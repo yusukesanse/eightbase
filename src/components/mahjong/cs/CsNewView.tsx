@@ -58,7 +58,7 @@ const PLAY_BTN = "!rounded-full border-2 border-[#212121] !bg-[#d9ff00] !text-[#
 const PLAY_BTN_ON_LIME = "!rounded-full !bg-[#212121] !text-white";
 
 /**
- * 自分の枠の上の吹き出し（遊び心のある見た目だけ）。申告のボタンが出るときにだけ出す。
+ * 黄緑の帯と、自分の枠の上の吹き出し（遊び心のある見た目だけ）。言葉は申告のボタンが出るときにだけ出す（キャラクターはいつも出す）。
  * 同点の文言を先に見る（決勝でも同点なら同点の文言）。決勝は残りが自分だけでも「勝てば優勝！」。
  */
 function bubbleText(ops: MatchOps, match: PubCsMatch, waiting: PubCsPlayer[]) {
@@ -68,6 +68,16 @@ function bubbleText(ops: MatchOps, match: PubCsMatch, waiting: PubCsPlayer[]) {
   if (ops.reported(me)) return null;
   if (ops.final) return "勝てば優勝！";
   return waiting.length === 1 && waiting[0].isMe ? "あとはあなただけ！" : "終わったら入れてね";
+}
+
+/** 吹き出しとキャラクターの1行。言葉がないときはキャラクターだけ。onDark＝地が濃い決勝（黄緑の丸にのせる） */
+function MascotLine({ text, onDark = false }: { text: string | null; onDark?: boolean }) {
+  return (
+    <div className="ml-auto flex min-w-0 items-center gap-1.5">
+      {text && <p className="min-w-0 rounded-full border-2 border-[#212121] bg-white px-3 py-1 text-[13px] font-bold text-[#212121]">{text}</p>}
+      <span aria-hidden="true" className={onDark ? "flex shrink-0 rounded-full bg-[#d9ff00] px-2.5 py-1.5" : "flex shrink-0"}><CsMascot size={onDark ? 34 : 40} /></span>
+    </div>
+  );
 }
 
 export function CsNewView(props: CsNewViewProps) {
@@ -200,7 +210,7 @@ function YourCard({ entries, mine, ops, schedule, rules, finished, hasPlace, act
   }
   const { item, match } = mine;
   const before = entries.filter((e) => e.item.no < item.no && !isDone(e.match)).length;
-  const { reported } = progress(match, ops);
+  const { reported, waiting } = progress(match, ops);
   const sub = ops.done ? "欠席で確定しています"
     : ops.pendingSeats.length > 0 ? (item.final ? "決勝に進みました。相手が決まるのを待っています" : "相手が決まるのを待っています")
     : ops.tiebreak ? `同点のため${rules.game === "mahjong" ? "着順を決めます" : `${rules.tiebreakLabel}です`}`
@@ -209,6 +219,7 @@ function YourCard({ entries, mine, ops, schedule, rules, finished, hasPlace, act
   // 来ていない人がいて自分が欠席にできるときは、試合の画面でできることを知らせる（欠席の操作は選手の行にある）
   const canMarkSomeone = match.players.some((p) => ops.absentAction(p) === "mark");
   const playful = isPlayful(rules.game);
+  const bubble = playful ? bubbleText(ops, match, waiting) : null;
   const subColor = playful ? PLAY_INK : "#5E4A14";
   // 帯の上の小さな英字（遊び心のある見た目だけ）: 始まる前・対戦中／決勝待ち。それ以外の状態では出さない
   const waitingFinal = !ops.done && item.final && ops.pendingSeats.length > 0;
@@ -226,8 +237,10 @@ function YourCard({ entries, mine, ops, schedule, rules, finished, hasPlace, act
           <p className="break-words text-[18px] font-bold leading-snug" style={{ color: INK }}>あなたは{item.title}</p>
           <p className="text-[15px]" style={{ color: subColor }}>{sub}</p>
         </div>
-        {playful && waitingFinal && <CsMascot size={56} />}
+        {playful && !bubble && <CsMascot size={56} />}
       </div>
+      {/* 言葉があるときは、ボタンのすぐ上の行に出す（見出しの幅をせまくしない） */}
+      {bubble && <div className="mt-2 flex"><MascotLine text={bubble} /></div>}
       {/* 黄緑の帯の上では、案内文（緑・灰・珊瑚）が読みにくいので墨にそろえる */}
       {playful ? <div className="[&_p]:!text-[#212121]">{actions}</div> : actions}
       {canMarkSomeone && <p className="mt-3 text-[15px]" style={{ color: subColor }}>来ていない人がいるときは、「試合をひらく」から欠席にできます。</p>}
@@ -548,15 +561,11 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
         <p className="text-[15px]" style={{ color: muted }}>席はサイコロで決めます。</p>
       )}
       <div className="flex flex-col gap-2">
-        {bubble ? (
+        {playful && ops.me ? (
           // 吹き出しとキャラクターは見出しの行に流し込む（狭い幅では下の行へ逃げる。文字やボタンに重ねない）
           <div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1">
             {heading}
-            <div className="ml-auto flex min-w-0 items-center gap-1.5">
-              <p className="min-w-0 rounded-full border-2 border-[#212121] bg-white px-3 py-1 text-[13px] font-bold text-[#212121]">{bubble}</p>
-              {/* 決勝は地が濃いので、黄緑の丸にのせる */}
-              <span aria-hidden="true" className={final ? "flex shrink-0 rounded-full bg-[#d9ff00] px-2.5 py-1.5" : "flex shrink-0"}><CsMascot size={final ? 34 : 40} /></span>
-            </div>
+            <MascotLine text={bubble} onDark={final} />
           </div>
         ) : heading}
         {mine && (

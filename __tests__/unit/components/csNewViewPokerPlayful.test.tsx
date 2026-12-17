@@ -93,6 +93,32 @@ describe("自分の枠の吹き出し（ポーカー）", () => {
   });
 });
 
+describe("大会の画面の黄緑の帯（ポーカー）", () => {
+  const openCs = (me: P) => render(<CsNewView event={event(bracket(match("a", "準決勝A卓", [me, p("田中", 100), p("鈴木")]))) as unknown as PubCsEvent}
+    game="poker" rules={CS_RULES.poker} demo={false} busy={false} dateLabel="12月17日（木）"
+    myMatchId="a" finished={false} podium={[]} places={3} myPlace={undefined} notices={null}
+    onInput={() => {}} onAbsent={() => {}} onRedoRequest={() => {}} />);
+
+  test("試合をひらかなくても、帯の中に吹き出しとキャラクターが見える", () => {
+    openCs(p("自分"));
+    expect(screen.getByRole("region", { name: "あなたの卓" })).toContainElement(screen.getByText("終わったら入れてね"));
+    expect(mascots()).toBe(1);
+  });
+
+  test("申告したあとは言葉だけ消え、キャラクターは帯にも試合の画面にも残る。自分がいない試合には出さない", () => {
+    openCs(p("自分", 200));
+    expect(shown()).toEqual([]);
+    expect(mascots()).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: /^第1試合/ }));
+    expect(shown()).toEqual([]);
+    expect(mascots()).toBe(1);
+    cleanup();
+    openCs(p("自分", 200));
+    fireEvent.click(screen.getByRole("button", { name: /^第2試合/ }));
+    expect(mascots()).toBe(0);
+  });
+});
+
 describe("ほかの種目", () => {
   test.each(["mahjong", "darts", "billiards"] as const)("%s の新しい画面にはキャラクターも吹き出しも出ない", (game) => {
     const ev = event(bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木"), p("佐藤")]))) as unknown as PubCsEvent;
