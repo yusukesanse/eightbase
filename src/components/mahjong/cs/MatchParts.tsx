@@ -45,7 +45,8 @@ export function PlayerRow({ p, tiebreakLabel = "", done, advanced, final, winner
         : "flex h-12 items-center gap-3 rounded-xl px-2"}
       style={{ background: advanced ? GREEN_TINT : p.isMe ? GOLD_TINT : roomy ? "#fff" : "transparent" }}
     >
-      {done && (
+      {/* 新しい画面の勝敗の種目（ビリヤード）は着順の数字を出さない（3位決定戦で「1 … 3位」と並ぶと順位に見える。右の 勝／敗 で伝える） */}
+      {done && !(roomy && winner) && (
         <span
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px] font-bold tabular-nums"
           style={advanced ? { background: "var(--eb-green)", color: "#fff" } : { background: "var(--eb-tint)", color: "var(--eb-ink)" }}
@@ -113,9 +114,9 @@ export function AbsentConfirmSheet({ target, busy, onClose, onConfirm }: {
 
 /**
  * 卓の案内と操作（欠席になっている本人への案内・「来ていた」申請・承認待ち・合計が合わない・着順の重なり・申告のボタン・デモの自動入力）。
- * reportLabel: まだ申告していない人のボタンの文言（新しい画面は「チップを入れる」「点数を入れる」）。
+ * reportLabel: まだ申告していない人のボタンの文言（新しい画面は「チップを入れる」「点数を入れる」「勝った人を選ぶ」）。省略＝今の画面の文言。
  */
-export function MatchActions({ ops, match, rules, mine = false, hideReport = false, demo, busy = false, reportLabel = "結果を申告", gold = false, mainClass, onInput, onRedoRequest }: {
+export function MatchActions({ ops, match, rules, mine = false, hideReport = false, demo, busy = false, reportLabel, gold = false, mainClass, onInput, onRedoRequest }: {
   ops: MatchOps;
   match: PubCsMatch;
   rules: GameCsRules;
@@ -127,7 +128,7 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
   reportLabel?: string;
   /** 決勝の画面: 申告のボタンを金にする */
   gold?: boolean;
-  /** 主ボタン（申告）に足す見た目。既定は今のまま（ポーカーの新しい画面だけ渡す） */
+  /** 主ボタン（申告）に足す見た目。既定は今のまま（遊び心のある見た目の種目だけ渡す） */
   mainClass?: string;
   onInput: () => void;
   /** 値を添えない「来ていた」申請（追加勝負の値を出さずに欠席にされた人） */
@@ -188,8 +189,9 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
             {match.myClaim != null && (
               <p className="mt-1 text-[15px] text-[color:var(--eb-ink)]">あなたの申告: {match.myClaim === "me" ? "自分の勝ち" : "相手の勝ち"}</p>
             )}
-            <Button variant={match.myClaim != null ? "secondary" : "primary"} onClick={onInput} className="mt-3">
-              {disputed ? "申告を出し直す" : match.myClaim != null ? "申告を修正" : "勝敗を申告"}
+            {/* 遊び心のある見た目（mainClass）は、直す・出し直すのボタンも主ボタンの形にそろえる（点数の種目の「申告を修正」と同じ） */}
+            <Button variant={match.myClaim != null && !mainClass ? "secondary" : "primary"} onClick={onInput} className={main}>
+              {disputed ? "申告を出し直す" : match.myClaim != null ? "申告を修正" : reportLabel ?? "勝敗を申告"}
             </Button>
           </>
         ) : tiebreak && !match.tiebreakMine ? (
@@ -204,7 +206,7 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
             <Button variant={gold ? "pay" : "primary"} onClick={onInput} className={main}>
               {tiebreak
                 ? match.tiebreakSubmitted ? "申告を修正" : pickRank ? "着順を選ぶ" : `${rules.tiebreakLabel}を申告`
-                : match.players.find((p) => p.isMe)?.points != null ? "申告を修正" : reportLabel}
+                : match.players.find((p) => p.isMe)?.points != null ? "申告を修正" : reportLabel ?? "結果を申告"}
             </Button>
           </>
         )

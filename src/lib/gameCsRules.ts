@@ -29,6 +29,8 @@ export interface GameCsRules {
   loserArrow?: boolean;
   /** 申告の形。"winner"＝卓の2人が勝った人を申告し、一致したら確定（ビリヤード）。省略＝値を申告する今の動き */
   report?: "winner";
+  /** 実物の卓（A卓・B卓）。新しい画面の麻雀だけが使う。麻雀の新しい画面を出すまでは、どの種目にも設定しない */
+  physicalTables?: ("A" | "B")[];
 }
 
 export const MAHJONG_CS_RULES: GameCsRules = {

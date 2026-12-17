@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
+import { CS_NEW_VIEW_GAMES } from "@/lib/csSchedule";
 
 // CS当日のお知らせ: 前の卓の「来ていた」申請を待つ間は申告できない／表彰に入った本人への一言／表彰台の空き位置は「該当なし」。
 jest.mock("@/hooks/useAutoRefresh", () => ({ useAutoRefresh: () => {} }));
@@ -32,8 +33,8 @@ describe("前の卓の申請を待っている卓", () => {
     mockGet(event(rounds(true, players)), game);
     render(<MahjongCsView game={game} />);
     const card = await screen.findByRole("region", { name: "あなたの卓" });
-    // 新しい画面の種目（ポーカー）は「前の卓」を「前の試合」と呼ぶ。ほかの種目は今の文言のまま
-    expect(within(card).getByText(game === "poker" ? WAITING.replace("前の卓", "前の試合") : WAITING)).toBeInTheDocument();
+    // 新しい画面でも麻雀は「卓」と呼ぶ。ポーカー・ダーツ・ビリヤードは「前の卓」を「前の試合」と呼ぶ
+    expect(within(card).getByText(CS_NEW_VIEW_GAMES.includes(game) && game !== "mahjong" ? WAITING.replace("前の卓", "前の試合") : WAITING)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /申告|欠席|入れる/ })).toBeNull();
   });
 
