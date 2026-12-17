@@ -4,10 +4,10 @@
  */
 import type { CsGame } from "@/lib/gameCsRules";
 
-/** 新しいCS画面を使う種目。切り替えはここだけで決める（ビリヤードは対象外）。 */
-export const CS_NEW_VIEW_GAMES: readonly CsGame[] = ["poker", "darts", "mahjong"];
+/** 新しいCS画面を使う種目。切り替えはここだけで決める（4種目とも新しい画面）。 */
+export const CS_NEW_VIEW_GAMES: readonly CsGame[] = ["poker", "darts", "mahjong", "billiards"];
 /** 遊び心のある見た目（墨と黄緑・キャラクター）にする種目。使うかどうかはこの一覧だけで決める。 */
-export const CS_PLAYFUL_GAMES: readonly CsGame[] = ["poker", "darts", "mahjong"];
+export const CS_PLAYFUL_GAMES: readonly CsGame[] = ["poker", "darts", "mahjong", "billiards"];
 
 type Table = "A" | "B";
 interface ScheduleMatch { matchId: string; label: string; pendingSeats?: string[]; place?: { table: Table; turn: number } | null }
@@ -31,7 +31,8 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SEAT = /^(.*)\s+(\d+位|勝者|敗者)$/;
 
 /**
- * 全ラウンドの卓を順に通し番号にする。ボード・卓が1つの種目（ダーツ・ポーカー）は自動の卓名を「第n試合」に読み替える。
+ * 全ラウンドの卓を順に通し番号にする。ボード・卓・台が1つの種目（ダーツ・ポーカー・ビリヤード）は自動の卓名を「第n試合」に読み替える。
+ * ビリヤードの3位決定戦は卓名が「3位決定戦」（自動名の形ではない）なので、そのままの名前で出る。
  * tables（実物の卓。麻雀の A卓・B卓）を渡した種目は「卓」と呼ぶので読み替えず、どの卓の何回目か（place）を付ける。
  * place の無い確定ずみのCSは、段ごとに並び順で A1,B1,A2,B2… とみなす（表示だけ。元データは変えない）。
  */
@@ -67,10 +68,17 @@ export function buildCsSchedule(rounds: ScheduleRound[], tables?: readonly Table
       const title = hit ? titleByLabel.get(hit[1]) : undefined;
       return title ? `${title} ${hit![2]}` : pending;
     },
-    /** この卓から勝ち上がる先の名前。後ろの卓の空席の札から引くので、1つに決まるときだけ返す（公開データに席の出どころは無い）。 */
-    destOf(matchId: string): string | null {
+    /**
+     * この卓から進む先の名前。後ろの卓の空席の札から引くので、1つに決まるときだけ返す（公開データに席の出どころは無い）。
+     * who: 勝者と敗者で行き先が分かれる種目（ビリヤード。準決勝の勝者は決勝、敗者は3位決定戦）は、どちらの札かで絞る。
+     * 札は試合が確定すると埋まって消えるので、確定後は null（画面は段の名前・3位決定戦の名前で補う）。
+     */
+    destOf(matchId: string, who?: "勝者" | "敗者"): string | null {
       const label = all.find((match) => match.matchId === matchId)?.label;
-      const targets = all.filter((match) => (match.pendingSeats ?? []).some((seat) => SEAT.exec(seat)?.[1] === label));
+      const targets = all.filter((match) => (match.pendingSeats ?? []).some((seat) => {
+        const hit = SEAT.exec(seat);
+        return hit != null && hit[1] === label && (!who || hit[2] === who);
+      }));
       return targets.length === 1 ? byId.get(targets[0].matchId)!.title : null;
     },
   };

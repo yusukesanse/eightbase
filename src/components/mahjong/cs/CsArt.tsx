@@ -3,15 +3,15 @@ import type { CsGame } from "@/lib/gameCsRules";
 /** CS画面の絵（自前の SVG。外部の素材は使わない）。どれも飾りなので読み上げない。 */
 
 /** 種目の色（見出しの帯・札）。決勝は FINAL_BG＋金。 */
-export const GAME_COLOR: Record<CsGame, string> = { mahjong: "#2B7350", darts: "#2F373D", poker: "#7C2334", billiards: "#2F373D" };
+export const GAME_COLOR: Record<CsGame, string> = { mahjong: "#2B7350", darts: "#2F373D", poker: "#7C2334", billiards: "#1F5F8B" };
 export const FINAL_BG = "#191817";
 export const FINAL_GOLD = "#D8A526";
 /** 試合の画面の帯の外枠（種目の色より一段濃い色）。決勝は金 */
-export const BAND_FRAME: Record<CsGame, string> = { mahjong: "#153F2D", darts: "#14181A", poker: "#3B1119", billiards: "#3B1119" };
+export const BAND_FRAME: Record<CsGame, string> = { mahjong: "#153F2D", darts: "#14181A", poker: "#3B1119", billiards: "#123A57" };
 /** 濃い地の上に置く金の文字（#191817・種目の色のどれに置いても 4.5:1 以上） */
 export const GOLD_ON_DARK = "#F7DC92";
 
-/** 種目の印（ポーカー＝チップ、ダーツ＝的、麻雀＝「中」の牌）。 */
+/** 種目の印（ポーカー＝チップ、ダーツ＝的、麻雀＝「中」の牌、ビリヤード＝8番の玉）。 */
 export function GameMark({ game, size = 48 }: { game: CsGame; size?: number }) {
   if (game === "poker") {
     return (
@@ -52,16 +52,30 @@ export function GameMark({ game, size = 48 }: { game: CsGame; size?: number }) {
       </svg>
     );
   }
+  return <Ball n={8} size={size} />;
+}
+
+/** ビリヤードの玉（8＝黒・1＝黄・3＝赤）。8番は濃い地でも輪郭が見えるよう、ふちを灰色にする。 */
+const BALL_COLOR = { 8: "#14181A", 1: "#F5B400", 3: "#D62B2B" };
+export type BallNo = keyof typeof BALL_COLOR;
+export function Ball({ n, size = 48 }: { n: BallNo; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
-      <circle cx="24" cy="24" r="23" fill="#14181A" />
-      <circle cx="24" cy="24" r="18" fill="#F3EFE4" />
-      <circle cx="24" cy="24" r="18" fill="none" stroke="#2F373D" strokeWidth="18" strokeDasharray="5.65 5.65" opacity=".85" />
-      <circle cx="24" cy="24" r="18" fill="none" stroke="#B23A24" strokeWidth="3" />
-      <circle cx="24" cy="24" r="10" fill="none" stroke="#23935E" strokeWidth="2.5" />
-      <circle cx="24" cy="24" r="4" fill="#23935E" />
-      <circle cx="24" cy="24" r="1.8" fill="#B23A24" />
+    <svg data-cs-art="ball" width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
+      <circle cx="24" cy="24" r="22.5" fill={BALL_COLOR[n]} stroke={n === 8 ? "#59636B" : "#14181A"} strokeWidth="1.5" />
+      <circle cx="24" cy="24" r="11" fill="#fff" />
+      <text x="24" y="29.5" textAnchor="middle" fontSize="16" fontWeight="900" fill="#14181A">{n}</text>
     </svg>
+  );
+}
+
+/** ビリヤードの帯の絵: 1番・3番・8番の玉。決勝も同じ絵（枠が金になる）。 */
+export function BilliardsArt() {
+  return (
+    <span data-cs-art="billiards" aria-hidden="true" className="relative block h-16 w-[84px] shrink-0">
+      <span className="absolute left-0 top-0"><Ball n={1} size={38} /></span>
+      <span className="absolute left-[44px] top-[2px]"><Ball n={3} size={38} /></span>
+      <span className="absolute left-[20px] top-[26px]"><Ball n={8} size={38} /></span>
+    </span>
   );
 }
 

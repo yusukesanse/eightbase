@@ -33,7 +33,7 @@ describe("前の卓の申請を待っている卓", () => {
     mockGet(event(rounds(true, players)), game);
     render(<MahjongCsView game={game} />);
     const card = await screen.findByRole("region", { name: "あなたの卓" });
-    // 新しい画面でも麻雀は「卓」と呼ぶ。ポーカー・ダーツは「前の卓」を「前の試合」と呼ぶ。ビリヤードは今の文言のまま
+    // 新しい画面でも麻雀は「卓」と呼ぶ。ポーカー・ダーツ・ビリヤードは「前の卓」を「前の試合」と呼ぶ
     expect(within(card).getByText(CS_NEW_VIEW_GAMES.includes(game) && game !== "mahjong" ? WAITING.replace("前の卓", "前の試合") : WAITING)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /申告|欠席|入れる/ })).toBeNull();
   });

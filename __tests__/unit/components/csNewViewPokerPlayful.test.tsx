@@ -6,7 +6,7 @@ import { CsNewView } from "@/components/mahjong/cs/CsNewView";
 import { CS_RULES, type CsGame } from "@/lib/gameCsRules";
 import type { PubCsEvent, PubCsPlayer } from "@/components/mahjong/cs/types";
 
-// 遊び心のある見た目（キャラクターと吹き出し・黄緑の帯）。CS_PLAYFUL_GAMES の種目に出ることと、ほかの種目に出ないことを固定する。
+// 遊び心のある見た目（キャラクターと吹き出し・黄緑の帯）。CS_PLAYFUL_GAMES の種目（4種目とも）に出ることを固定する。
 // （ファイル名はポーカーで作ったときのまま）
 type P = { displayName: string; pictureUrl: string; points: number | null; rank: number | null; seed: boolean; isMe: boolean; [k: string]: unknown };
 const p = (name: string, points: number | null = null, rank: number | null = null, over: Record<string, unknown> = {}): P =>
@@ -26,8 +26,8 @@ const bracket = (a: unknown, f: unknown = match("f", "決勝卓", [], { advanceC
 const BUBBLES = ["終わったら入れてね", "あとはあなただけ！", "もう1回だけ勝負！", "着順を選んでね", "勝てば優勝！"];
 const mascots = () => document.querySelectorAll("[data-cs-mascot]").length;
 /** 遊び心のある見た目にした種目（csSchedule の CS_PLAYFUL_GAMES と同じ並び） */
+// ビリヤードは点数が無く1対1なので、下の「勝った人を申告する種目」で別に確かめる（細かい状態は csNewViewBilliards.test.tsx）
 const PLAYFUL = ["poker", "darts", "mahjong"] as const;
-const PLAIN = ["billiards"] as const;
 /** 一覧の札と試合の画面の呼び名（実物の卓がある麻雀は卓名のまま・「卓」） */
 const names = (game: CsGame) => game === "mahjong"
   ? { a: /^準決勝A卓（/, b: /^準決勝B卓（/, f: /^決勝卓（/, region: "卓" }
@@ -216,14 +216,18 @@ describe("麻雀の A卓・B卓の並び", () => {
   });
 });
 
-describe("ほかの種目", () => {
-  test.each(PLAIN)("%s の新しい画面にはキャラクターも吹き出しも出ない", (game) => {
-    view(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木"), p("佐藤")])), "a");
-    expect(mascots()).toBe(0);
+describe("勝った人を申告する種目（ビリヤード）", () => {
+  test("新しい画面にキャラクターと吹き出し・黄緑の帯が出る（対象外の種目は無くなった）", () => {
+    const game = "billiards";
+    view(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中")], { advanceCount: 1, myClaim: null })), "a");
+    const card = screen.getByRole("region", { name: "あなたの卓" });
+    expect(card).toHaveStyle({ background: "rgb(217, 255, 0)" });
+    expect(within(card).getByText("YOUR MATCH")).toBeInTheDocument();
+    expect(within(card).getByText("終わったら入れてね")).toBeInTheDocument();
+    expect(card.querySelectorAll("[data-cs-mascot]").length).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: names(game).a }));
     expect(screen.getByRole("region", { name: names(game).region })).toBeInTheDocument();
-    expect(mascots()).toBe(0);
-    expect(shown()).toEqual([]);
-    expect(screen.queryByText("YOUR MATCH")).toBeNull();
+    expect(mascots()).toBe(1);
+    expect(shown()).toEqual(["終わったら入れてね"]);
   });
 });

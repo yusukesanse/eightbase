@@ -128,7 +128,7 @@ describe("ビリヤード", () => {
   test("相手が欠席（勝ち上がりで持ち越し）なら、申告シートは自分の勝ちだけ選べる", async () => {
     mockGet(two({}, { absent: true }), "billiards");
     render(<MahjongCsView game="billiards" />);
-    fireEvent.click(within(await myTable()).getByRole("button", { name: "勝敗を申告" }));
+    fireEvent.click(within(await myTable()).getByRole("button", { name: "勝った人を選ぶ" }));
     expect(screen.getByText("相手は欠席です。自分の勝ちを申告すると確定します。")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "自分（あなた）" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "相手" })).toBeNull();
@@ -324,18 +324,18 @@ describe("確定済みの卓の「来ていた」申請と承認", () => {
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", action: "redoReject", requestedAt: AT }));
   });
 
-  test("今の画面の種目（ビリヤード）は、お知らせと確認の文言が今までどおり（卓名そのまま・「この卓」「次の卓」「同卓の人」）", async () => {
+  test("ビリヤードも新しい画面なので、お知らせと確認の文言は「試合」と呼ぶ（「第1試合」「この試合」「次の試合」「同じ試合の人」）", async () => {
     mockGet(withRequest({ mine: false, displayName: "申請した人", requestedAt: AT, winnerName: "申請した人" }, player("自分", true, 1, { rank: 1 })), "billiards");
     const { unmount } = render(<MahjongCsView game="billiards" />);
     const box = await notice();
-    expect(within(box).getByText("申請した人さんから「予選A卓に来ていた」と申請がありました")).toBeInTheDocument();
+    expect(within(box).getByText("申請した人さんから「第1試合に来ていた」と申請がありました")).toBeInTheDocument();
     fireEvent.click(within(box).getByRole("button", { name: "承認" }));
-    expect(screen.getByText("申請した人さんが来ていたと認めます。この卓の結果を決め直し、次の卓へ進んだ人が入れ替わることがあります")).toBeInTheDocument();
+    expect(screen.getByText("申請した人さんが来ていたと認めます。この試合の結果を決め直し、次の試合へ進んだ人が入れ替わることがあります")).toBeInTheDocument();
     unmount();
     mockGet(event([player("勝った人", false, 1, { rank: 1 }), player("自分", true, 0, { rank: 2, absent: true })], {},
       { status: "completed", redoRequest: { mine: true, displayName: "自分", requestedAt: AT, winnerName: "自分" } }), "billiards");
     render(<MahjongCsView game="billiards" />);
-    expect(within(await notice()).getByText("予選A卓に来ていたことを申請中です。同卓の人の承認を待っています")).toBeInTheDocument();
+    expect(within(await notice()).getByText("第1試合に来ていたことを申請中です。同じ試合の人の承認を待っています")).toBeInTheDocument();
   });
 
   test("申請した本人には「申請中」と出て、取り下げられる（承認・却下は出ない）", async () => {

@@ -1,4 +1,4 @@
-import { buildCsSchedule, CS_NEW_VIEW_GAMES } from "@/lib/csSchedule";
+import { buildCsSchedule, CS_NEW_VIEW_GAMES, CS_PLAYFUL_GAMES } from "@/lib/csSchedule";
 import { DARTS_CS_RULES, MAHJONG_CS_RULES } from "@/lib/gameCsRules";
 import { ticketLabel } from "@/lib/mahjongCsBracket";
 import { canvasToRounds } from "@/lib/mahjongCsCanvas";
@@ -10,8 +10,27 @@ const semiFinal = [
   { type: "final", label: "決勝", matches: [m("f", "決勝卓", ["準決勝A卓 1位", "準決勝A卓 2位", "準決勝B卓 1位", "準決勝B卓 2位"])] },
 ];
 
-test("新しい画面にする種目は1か所で決める（ポーカー・ダーツ・麻雀。ビリヤードは対象外）", () => {
-  expect([...CS_NEW_VIEW_GAMES]).toEqual(["poker", "darts", "mahjong"]);
+test("新しい画面にする種目は1か所で決める（4種目とも。遊び心のある見た目も同じ）", () => {
+  expect([...CS_NEW_VIEW_GAMES]).toEqual(["poker", "darts", "mahjong", "billiards"]);
+  expect([...CS_PLAYFUL_GAMES]).toEqual([...CS_NEW_VIEW_GAMES]);
+});
+
+test("ビリヤード: 勝者と敗者で行き先が分かれる試合は、どちらの札かで分けて引ける。3位決定戦は名前のまま", () => {
+  const s = buildCsSchedule([
+    { type: "prelim", label: "準決勝", matches: [m("a", "準決勝A卓"), m("b", "準決勝B卓")] },
+    { type: "third", label: "3位決定戦", matches: [m("t", "3位決定戦", ["準決勝A卓 敗者", "準決勝B卓 敗者"])] },
+    { type: "final", label: "決勝", matches: [m("f", "決勝卓", ["準決勝A卓 勝者", "準決勝B卓 勝者"])] },
+  ]);
+  expect(s.items.map((i) => [i.title, i.final])).toEqual([["第1試合", false], ["第2試合", false], ["3位決定戦", false], ["決勝", true]]);
+  // 絞らなければ行き先が2つあるので null（今までどおり）
+  expect(s.destOf("a")).toBeNull();
+  expect(s.destOf("a", "勝者")).toBe("決勝");
+  expect(s.destOf("a", "敗者")).toBe("3位決定戦");
+  // 3位決定戦・決勝に先は無い。3位決定戦の無い大会の敗者にも無い
+  expect(s.destOf("t", "勝者")).toBeNull();
+  expect(s.destOf("f", "勝者")).toBeNull();
+  expect(buildCsSchedule(semiFinal).destOf("a", "敗者")).toBeNull();
+  expect(s.seatText("準決勝B卓 敗者")).toBe("第2試合 敗者");
 });
 
 test("全ラウンドの卓を順に通し番号にし、自動の卓名は「第n試合」に読み替える。決勝は「決勝」", () => {

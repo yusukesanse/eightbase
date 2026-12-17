@@ -990,6 +990,7 @@ function WinnerInputSheet({ match, rules, busy, error, submitLabel, request = fa
   onReport: (winner: "me" | "opponent") => void;
 }) {
   const [picked, setPicked] = useState<"me" | "opponent" | null>(null);
+  const w = useContext(CsWordsContext);
   const me = match.players.find((p) => p.isMe);
   const opponent = match.players.find((p) => !p.isMe);
   const pickedName = picked === "me" ? "あなた" : `${opponent?.displayName ?? "相手"}さん`;
@@ -1003,7 +1004,7 @@ function WinnerInputSheet({ match, rules, busy, error, submitLabel, request = fa
           </p>
           <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">
             {request
-              ? "相手が承認すると、この卓の結果を決め直します。"
+              ? w("相手が承認すると、この卓の結果を決め直します。")
               : "2人の申告が一致すると結果が確定します。確定後は変更できません。"}
           </p>
           {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
