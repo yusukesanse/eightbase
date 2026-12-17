@@ -28,7 +28,16 @@ function mockCs(game: string, before: unknown, after: unknown, patch: { ok: bool
   }) as jest.Mock;
   return { release: () => act(async () => { release(); }), reloading: () => waitFor(() => expect(gets).toBe(2)) };
 }
-const myTable = () => screen.findByRole("region", { name: "あなたの卓" });
+// 新しい画面の種目（CS_NEW_VIEW_GAMES）は、選手の行と欠席の操作が試合の画面にある。「あなたの卓」から試合をひらいて、その画面を返す
+const myTable = async () => {
+  const opened = screen.queryByRole("region", { name: "試合" });
+  if (opened) return opened;
+  const card = await screen.findByRole("region", { name: "あなたの卓" });
+  const open = within(card).queryByRole("button", { name: "試合をひらく" });
+  if (!open) return card;
+  fireEvent.click(open);
+  return screen.getByRole("region", { name: "試合" });
+};
 
 afterEach(() => jest.restoreAllMocks());
 
@@ -77,7 +86,7 @@ test("卓の状態が変わっていた（409）ときも、取り直しが終�
   const cs = mockCs("poker", before, event([player("自分", true, null, { absent: true }), player("相手1"), player("相手2")]),
     { ok: false, status: 409, body: { error: "卓の状態が変わりました" } });
   render(<MahjongCsView game="poker" />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "チップを入れる" }));
   const dialog = screen.getByRole("dialog");
   fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "100" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "確認へ進む" }));

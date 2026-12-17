@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useContext, useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { Avatar } from "@/components/ui/LineContact";
 import { BottomSheet } from "@/components/ui/Sheet";
 import { isDevLoginEnabled } from "@/lib/env";
@@ -8,79 +8,12 @@ import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { PointsSignToggle } from "@/components/mahjong/leagueShared";
 import { Button, GlassCard, StatusPill } from "@/components/ui/eb";
 import { CS_RULES, type CsGame, type GameCsRules } from "@/lib/gameCsRules";
-import { mahjongTotalMessage } from "@/lib/gameCsMatch";
+import { advanceText, byRank, isDone, matchOps, nextRoundOf, passCountOf, podiumPlayers, podiumSlots } from "@/components/mahjong/cs/matchOps";
+import { AbsentConfirmSheet, CsWordsContext, GREEN_TINT, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints, toMatchWords } from "@/components/mahjong/cs/MatchParts";
+import { CsNewView } from "@/components/mahjong/cs/CsNewView";
+import { CS_NEW_VIEW_GAMES, buildCsSchedule } from "@/lib/csSchedule";
+import type { PubCsEvent, PubCsMatch, PubCsPlayer, PubCsRound, ReportBody } from "@/components/mahjong/cs/types";
 import { dayOfWeek } from "@/lib/date";
-
-/** 公開DTO（サーバーで lineUserId を除去し isMe/seed を付与）。 */
-interface PubCsPlayer {
-  displayName: string;
-  pictureUrl?: string;
-  points: number | null;
-  rank: number | null;
-  seed: boolean;
-  isMe: boolean;
-  /** 勝者を申告する種目（ビリヤード）だけ: 申告済みか */
-  claimed?: boolean;
-  /** 欠席（同卓の人が押した・欠席のまま勝ち上がった）。その卓で最下位になる */
-  absent?: boolean;
-  /** 追加勝負（麻雀は着順選び）で自分と同じ同点の組にいて、今の回をまだ出していない */
-  tiebreakPending?: boolean;
-  /** 追加勝負（麻雀は着順決め）の対象（卓の全員に見える） */
-  tied?: boolean;
-  /** 確定した卓の追加勝負の値（回の順） */
-  tiebreakValues?: number[];
-}
-interface PubCsMatch {
-  advanceCount?: number;
-  matchId: string;
-  label: string;
-  status: "reporting" | "tiebreak" | "disputed" | "completed";
-  players: PubCsPlayer[];
-  /** 勝者を申告する種目（ビリヤード）だけ: 自分の申告。未申告は null */
-  myClaim?: "me" | "opponent" | null;
-  /** 勝者を申告する種目（ビリヤード）だけ: 敗者が3位決定戦へ進む卓か */
-  loserAdvances?: boolean;
-  pendingSeats: string[];
-  /** 同点の追加勝負（ポーカーの追加ハンド）で自分が対象のとき true。麻雀は常に false */
-  tiebreakMine?: boolean;
-  /** 対象者だけ: 今の回の追加勝負の値を送ったか */
-  tiebreakSubmitted?: boolean;
-  /** 対象者だけ: 今の回（1始まり）。申告に付けて送る */
-  tiebreakRound?: number;
-  /** 対象者だけ: 今の回に自分が送った値（「申告を修正」でシートに入れる） */
-  tiebreakValue?: number;
-  /** 麻雀（新方式）の同点の人だけ: 選べる着順 */
-  tieRankOptions?: number[];
-  /** 麻雀（新方式）: 全員そろったのに合計が100,000点でない卓の合計 */
-  totalMismatch?: number;
-  /** 麻雀（新方式）: 選んだ着順が重なって選び直しになっている */
-  rankConflict?: boolean;
-  /** 欠席で確定した卓に、欠席にされた本人が「来ていた」と申請できる（次の卓に申告が入るまで）。本人にだけ返る */
-  canRedo?: boolean;
-  /** 前の卓の「来ていた」申請が承認待ちで、この卓の申告を止めている */
-  waitingUpstreamRedo?: boolean;
-  /** 「来ていた」申請。申請した本人（mine）と、承認できる同卓の人にだけ返る。requestedAt は承認・却下に付けて送る */
-  redoRequest?: { mine: boolean; approved?: boolean; displayName: string; requestedAt: string; points?: number; winnerName?: string };
-}
-interface PubCsRound { type: string; label: string; advanceCount: number; matches: PubCsMatch[] }
-interface PubCsEvent {
-  csEventId: string;
-  name: string;
-  eventDate: string;
-  status: "setup" | "entry" | "closed" | "running" | "finished";
-  capacity: number | null;
-  entryOpensAt: string | null;
-  entryClosesAt: string | null;
-  confirmedCount: number;
-  waitlistCount: number;
-  myEntry: { state: "confirmed" | "waitlisted"; waitlistPosition: number | null } | null;
-  demoDummy: boolean;
-  champion: { displayName: string; pictureUrl?: string } | null;
-  /** 決勝の確定で金銀銅を書く種目（ポーカー）だけ入る。麻雀は null */
-  podium?: { gold: PubCsEvent["champion"]; silver: PubCsEvent["champion"]; bronze: PubCsEvent["champion"] } | null;
-  entrants: { displayName: string; seed: boolean; isMe: boolean }[];
-  rounds: PubCsRound[];
-}
 
 /**
  * CS — ラウンドごとの縦一覧（麻雀・ポーカー・ダーツ・ビリヤードで共通。種目の差は game と CS_RULES で分ける）
@@ -89,11 +22,6 @@ interface PubCsEvent {
  * - デモ時のみ他卓に「この卓を進める（デモ）」。
  */
 
-const MEDAL: Record<number, string> = { 1: "#d8a526", 2: "#b9c0c6", 3: "#c97b3c" };
-const GREEN_TINT = "rgba(35,147,94,.12)";
-const GOLD_TINT = "rgba(216,165,38,.12)";
-
-const fmtPoints = (n: number) => n.toLocaleString("en-US");
 /** 全員の申告がそろった瞬間に確定することの案内（点数を申告する種目・麻雀の申告シートで共通）。 */
 const FINAL_NOTE = "卓の全員が入れた時点で確定し、そのあとは直せません。";
 /** 開催日（YYYY-MM-DD・JST の暦日）を「12月20日（土）」に。曜日は端末のタイムゾーンに依らない dayOfWeek で出す。 */
@@ -102,23 +30,6 @@ function eventDateLabel(d: string): string {
   if (!m || !day) return d;
   return `${m}月${day}日（${"日月火水木金土"[dayOfWeek(d)]}）`;
 }
-const isDone = (m: PubCsMatch) => m.status === "completed";
-const byRank = (players: PubCsPlayer[]) => [...players].sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
-
-/** 通過人数。旧方式と決勝は 1。 */
-function passCountOf(match: PubCsMatch, round: PubCsRound, manual: boolean) {
-  return manual && round.type !== "final" ? match.advanceCount ?? round.advanceCount : 1;
-}
-/** 次のラウンド。3位決定戦（ビリヤードだけ）は勝ち上がりの先ではないので飛ばす。 */
-function nextRoundOf(rounds: PubCsRound[], index: number) {
-  return rounds.slice(index + 1).find((r) => r.type !== "third");
-}
-/** 「1位が決勝へ」「上位2名が準決勝へ」「1位が優勝」。winner＝勝者を申告する種目は「勝者が決勝へ」「勝者が3位」「勝者が優勝」。 */
-function advanceText(count: number, next: PubCsRound | undefined, final: boolean, winner = false, third = false) {
-  if (winner) return third ? "勝者が3位" : final || !next ? "勝者が優勝" : `勝者が${next.label}へ`;
-  if (final || !next) return "1位が優勝";
-  return count > 1 ? `上位${count}名が${next.label}へ` : `1位が${next.label}へ`;
-}
 /** 最初に開くラウンド: 自分の未確定の卓 → 未確定の卓がある最初 → 最後。 */
 function defaultRoundIndex(rounds: PubCsRound[]) {
   const mine = rounds.findIndex((r) => r.matches.some((m) => !isDone(m) && m.players.some((p) => p.isMe)));
@@ -126,12 +37,6 @@ function defaultRoundIndex(rounds: PubCsRound[]) {
   const open = rounds.findIndex((r) => r.matches.some((m) => !isDone(m)));
   return open >= 0 ? open : rounds.length - 1;
 }
-
-type ReportBody = { points?: number; rank?: number; tieRank?: number; winner?: "me" | "opponent"; auto?: boolean; expectedStatus?: PubCsMatch["status"]; tiebreakRound?: number;
-  /** 欠席: 同卓の人を卓の中の並び位置で指す（画面は相手の ID を持たない） */
-  action?: "absent" | "redoRequest" | "redoWithdraw" | "redoApprove" | "redoReject"; targetIndex?: number; absent?: boolean;
-  /** 承認・却下: 画面で見ていた申請の時刻（差し替えられた申請を承認しない） */
-  requestedAt?: string };
 
 /** 参加受付と公開トーナメントを表示する。game の既定は麻雀（呼び出し元を変えなくてよいように）。 */
 export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
@@ -151,7 +56,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
 
   const load = useCallback((): Promise<boolean> => {
     return fetch(`/api/${game}/cs`, { credentials: "include" })
-      .then((r) => r.json())
+      // 401・500 などは失敗として扱う（本文に event が無いので、そのまま入れると見ていた画面と入力中のシートが消える）
+      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then((cs) => { setEvent(cs.event ?? null); return true; })
       .catch(() => false)
       .finally(() => setLoading(false));
@@ -185,6 +91,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
 
   // DEV-ONLY（develop 専用 / main へ入れない）: デモCSのみ結果入力UIを出す。本番は false。
   const demo = isDevLoginEnabled() && !!event?.demoDummy;
+  // 新しい画面は、申告シートやお知らせでも一覧と同じ試合名（第n試合・決勝）で呼ぶ
+  const schedule = useMemo(() => buildCsSchedule(event?.rounds ?? []), [event?.rounds]);
 
   const reportMatch = useCallback(
     async (csEventId: string, matchId: string, body: ReportBody) => {
@@ -292,11 +200,32 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
     .find(({ m }) => (!isDone(m) || m.canRedo) && m.players.some((p) => p.isMe));
   const passCounts = round ? round.matches.map((m) => passCountOf(m, round, manual)) : [];
   const uniformPass = passCounts.every((c) => c === passCounts[0]);
+  // 新しい画面にするのは、対象の種目（CS_NEW_VIEW_GAMES）の新方式で、トーナメント表が公開されているときだけ。それ以外は今の画面のまま
+  const newView = manual && rounds.length > 0 && CS_NEW_VIEW_GAMES.includes(game);
+  const named = (m: PubCsMatch): PubCsMatch => (newView ? { ...m, label: schedule.byId.get(m.matchId)?.title ?? m.label } : m);
+  // 新しい画面だけ「卓」を「試合」と呼ぶ（今の画面の文言は変えない）
+  const words = newView ? toMatchWords : (text: string) => text;
+  const errorNotice = inputError && !inputMatch && (
+    <GlassCard>
+      <p role="alert" className="text-[15px] font-bold text-[color:var(--eb-coral-text)]">{inputError}</p>
+    </GlassCard>
+  );
+  const redoNotices = rounds.some((r) => r.matches.some((m) => m.redoRequest)) && (
+    <section aria-label="欠席の申請" className="flex flex-col gap-2">
+      {rounds.flatMap((r) => r.matches).filter((m) => m.redoRequest).map((m) => (
+        // 申請が差し替わったら作り直す（開いていた確認を閉じる。見ていない値を承認させない）
+        <RedoNotice key={`${m.matchId}:${m.redoRequest!.requestedAt}`} match={named(m)} rules={rules} busy={busy}
+          onAct={(action) => reportMatch(event.csEventId, m.matchId,
+            action === "redoWithdraw" ? { action } : { action, requestedAt: m.redoRequest!.requestedAt })} />
+      ))}
+    </section>
+  );
 
   return (
+    <CsWordsContext.Provider value={words}>
     <div className={manual ? "flex min-w-0 max-w-full flex-col gap-4" : "flex flex-col gap-4"}>
-      {/* イベントヘッダー */}
-      <GlassCard className="text-center">
+      {/* イベントヘッダー（新しい画面は自分の見出しを出す） */}
+      {!newView && <GlassCard className="text-center">
         <div className="truncate text-[20px] font-bold text-[color:var(--eb-ink)]">{event.name}</div>
         <div className="whitespace-nowrap text-[14px] text-[color:var(--eb-ink-muted)] mt-0.5">開催日 {eventDateLabel(event.eventDate)}</div>
         <p
@@ -316,7 +245,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
         {manual && hasSeed && (
           <p className="mt-1 text-[15px] text-[color:var(--eb-ink-muted)]">S＝シード（予選免除）</p>
         )}
-      </GlassCard>
+      </GlassCard>}
 
       {!manual && event.status === "setup" && (
         <GlassCard>このCSは旧形式のため参加受付をしていません</GlassCard>
@@ -331,6 +260,16 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
         <GlassCard className="text-center py-10">
           <p className="text-[15px] text-[color:var(--eb-ink-muted)]">トーナメント表はまだ公開されていません</p>
         </GlassCard>
+      ) : newView ? (
+        // key: 別のCSに変わったときだけ作り直す（自動更新では作り直さない＝開いている試合・タブ・スクロールを保つ）
+        <CsNewView key={event.csEventId} event={event} game={game} rules={rules} demo={demo} busy={busy}
+          dateLabel={eventDateLabel(event.eventDate)} myMatchId={myMatch?.m.matchId}
+          finished={finished} podium={podium} myPlace={myPlace}
+          places={finalMatch ? Math.max(finalMatch.players.length, rounds.some((r) => r.type === "third") ? 3 : 0) : 3}
+          notices={<>{errorNotice}{redoNotices}</>}
+          onInput={openInput}
+          onAbsent={(m, targetIndex, absent) => reportMatch(event.csEventId, m.matchId, { action: "absent", targetIndex, absent, expectedStatus: m.status })}
+          onRedoRequest={(m) => reportMatch(event.csEventId, m.matchId, { action: "redoRequest", expectedStatus: m.status })} />
       ) : (
         <>
           {myPlace != null && (
@@ -346,22 +285,9 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
               places={Math.max(finalMatch.players.length, rounds.some((r) => r.type === "third") ? 3 : 0)} />
           )}
 
-          {inputError && !inputMatch && (
-            <GlassCard>
-              <p role="alert" className="text-[15px] font-bold text-[color:var(--eb-coral-text)]">{inputError}</p>
-            </GlassCard>
-          )}
+          {errorNotice}
 
-          {rounds.some((r) => r.matches.some((m) => m.redoRequest)) && (
-            <section aria-label="欠席の申請" className="flex flex-col gap-2">
-              {rounds.flatMap((r) => r.matches).filter((m) => m.redoRequest).map((m) => (
-                // 申請が差し替わったら作り直す（開いていた確認を閉じる。見ていない値を承認させない）
-                <RedoNotice key={`${m.matchId}:${m.redoRequest!.requestedAt}`} match={m} rules={rules} busy={busy}
-                  onAct={(action) => reportMatch(event.csEventId, m.matchId,
-                    action === "redoWithdraw" ? { action } : { action, requestedAt: m.redoRequest!.requestedAt })} />
-              ))}
-            </section>
-          )}
+          {redoNotices}
 
           {myMatch && (
             <section aria-label="あなたの卓">
@@ -444,7 +370,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
           || inputMatch.players.some((p) => p.isMe && p.points == null));
         return (
           <CsInputSheet
-            match={rejoin ? { ...inputMatch, status: "reporting" } : inputMatch}
+            match={named(rejoin ? { ...inputMatch, status: "reporting" } : inputMatch)}
             manual={manual}
             rules={rules}
             round={event.rounds.find((round) => round.matches.some((match) => match.matchId === inputMatch.matchId))}
@@ -470,7 +396,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
       {redoConfirm && event && (
         <BottomSheet open title="来ていたことを申請する" onClose={() => setRedoConfirm(null)}>
           <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">
-            持ち点 {(redoConfirm.body.points ?? 0).toLocaleString("en-US")}点 で、来ていたことを申請します。同卓の人が承認すると結果を決め直します
+            持ち点 {(redoConfirm.body.points ?? 0).toLocaleString("en-US")}点 で、来ていたことを申請します。{words("同卓の人が承認すると結果を決め直します")}
           </p>
           <div className="mt-6 flex gap-2">
             <Button variant="secondary" onClick={() => setRedoConfirm(null)}>戻る</Button>
@@ -480,6 +406,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
         </BottomSheet>
       )}
     </div>
+    </CsWordsContext.Provider>
   );
 }
 
@@ -600,34 +527,20 @@ function CsEntryPanel({
   );
 }
 
-/** podium（ポーカー）があればその金銀銅を1〜3位の選手として並べ、点数は決勝卓から着順で引く（決勝の1〜3位は必ず別順位）。無ければ決勝卓の着順のまま。 */
-function podiumPlayers(podium: PubCsEvent["podium"], finalPlayers: PubCsPlayer[]): PubCsPlayer[] {
-  // 欠席者は表彰しない（欠席者は必ず出席者の後ろの順位なので、除いても順位は詰まらない）
-  if (!podium) return byRank(finalPlayers.filter((p) => !p.absent));
-  return [podium.gold, podium.silver, podium.bronze].flatMap((p, i) => {
-    if (!p) return [];
-    const onTable = finalPlayers.find((x) => x.rank === i + 1);
-    return [{ displayName: p.displayName, pictureUrl: p.pictureUrl ?? onTable?.pictureUrl, points: onTable?.points ?? null,
-      rank: i + 1, seed: onTable?.seed ?? false, isMe: onTable?.isMe ?? false }];
-  });
-}
-
 /** 表彰台（大会終了後）。1位は champion を優先し、点数は決勝卓の持ち点（ポーカーはチップ）。 */
 /** places: その大会にある順位の数（決勝卓の人数。3位決定戦があれば3）。ある順位が欠席で空いたときだけ「該当なし」を出す。 */
 function Podium({ champ, players, unit, showPoints = true, places = 3 }: { champ: PubCsEvent["champion"]; players: PubCsPlayer[]; unit: string; showPoints?: boolean; places?: number }) {
-  const first = players.find((p) => p.rank === 1);
-  const winner = champ ?? first;
-  if (!winner) return null;
-  const minor = [2, 3].filter((rank) => rank <= places || players.some((p) => p.rank === rank))
-    .map((rank) => players.find((p) => p.rank === rank));
+  const slots = podiumSlots(champ, players, places);
+  if (!slots) return null;
+  const { winner, minor, firstPoints } = slots;
   return (
     <section aria-label="表彰台" className="flex flex-col gap-3">
       <GlassCard tone="gold" className="flex flex-col items-center text-center">
         <StatusPill tone="gold">優勝</StatusPill>
         <Avatar src={winner.pictureUrl} name={winner.displayName} size={72} className="mt-3" style={{ boxShadow: `0 0 0 3px ${MEDAL[1]}` }} />
         <div className="mt-2 text-[20px] font-bold text-[color:var(--eb-ink)]">{winner.displayName}</div>
-        {showPoints && first?.points != null && first.displayName === winner.displayName && (
-          <div className="text-[14px] text-[color:var(--eb-ink-muted)] tabular-nums">決勝 {fmtPoints(first.points)}{unit}</div>
+        {showPoints && firstPoints != null && (
+          <div className="text-[14px] text-[color:var(--eb-ink-muted)] tabular-nums">決勝 {fmtPoints(firstPoints)}{unit}</div>
         )}
       </GlassCard>
       {/* 欠席などで2位・3位が空いたときも枠は残し、「該当なし」と出す（2人の決勝で3位の枠は作らない） */}
@@ -684,39 +597,8 @@ function MatchCard({
   onRedoRequest?: () => void | Promise<void>;
 }) {
   const [absentAsk, setAbsentAsk] = useState<number | null>(null);
-  const [redoAsk, setRedoAsk] = useState(false);
-  const done = isDone(match);
-  const pendingSeats = manual ? match.pendingSeats ?? [] : [];
-  // 席が埋まった卓だけ申告できる（麻雀は4人固定、ポーカーは minSeats 以上）。旧形式は麻雀だけ申告できる。
-  // 前の卓の「来ていた」申請が承認待ちの間は申告できない（サーバーも 409。欠席の操作も一緒に止める）
-  const waitingRedo = manual && !done && match.waitingUpstreamRedo === true;
-  const canReport = manual
-    ? running && match.players.length >= rules.minSeats && pendingSeats.length === 0 && !waitingRedo
-    : rules.game === "mahjong";
-  const me = match.players.find((p) => p.isMe);
-  const iAmIn = me != null;
-  const tiebreak = match.status === "tiebreak";
-  const winner = rules.report === "winner";
-  // 追加勝負の途中は、今の回の値まで出して「申告済み」
-  const reported = (p: PubCsPlayer) => (winner ? p.claimed === true : p.points != null && !p.tiebreakPending);
-  // 欠席の操作は、申告できる自分の卓だけ。欠席にできるのは未申告の人で、点数の種目は自分が申告済みのとき（サーバーも同じ条件で確かめる）
-  const canAbsent = onAbsent != null && !done && iAmIn && canReport && running;
-  // 追加勝負の途中は、同じ同点の組で今の回を出し終えた人だけ（組の外の人は押せない）
-  const canMark = canAbsent && !me.absent && (winner || reported(me)) && (!tiebreak || match.tiebreakMine === true);
-  // 欠席にされた本人。確定済みの卓は「来ていた」と申請して、同卓の人に承認してもらう（canRedo）。
-  // 未確定の卓は自分の結果を申告すれば欠席が外れる: 持ち点が無ければ持ち点、追加勝負の値を出さずに欠席にされた人（持ち点あり）は追加勝負の値
-  const redo = onAbsent != null && done && match.canRedo === true;
-  const absentPick = me?.absent === true && tiebreak && !winner && me.points != null;
-  const meAbsent = me?.absent === true && !absentPick && (redo || (!hideReport && !done && canReport));
-  // 確定済みの卓で持ち点が残っている人は、値を添えずに申請する（勝者を申告する種目は確定時に points が入るので見ない）
-  const redoNoValue = redo && !winner && me?.points != null;
-  // 麻雀の tiebreak は「同点の人が着順を選ぶ」（追加の勝負はしない）
-  const pickRank = rules.game === "mahjong";
-  const disputed = match.status === "disputed";
-  const third = round.type === "third";
-  const final = round.type === "final" || !next;
-  const passCount = passCountOf(match, round, manual);
-  const advance = advanceText(passCount, next, final, winner, third);
+  const ops = matchOps({ match, round, next, manual, rules, running, own: onAbsent != null, hideReport });
+  const { done, pendingSeats, iAmIn, tiebreak, winner, disputed, third, final, passCount, advance } = ops;
   const players = done ? byRank(match.players) : match.players;
   return (
     <GlassCard tone={mine ? "gold" : iAmIn ? "green" : "default"} padding="md">
@@ -741,12 +623,7 @@ function MatchCard({
         {players.map((p, i) => (
           <PlayerRow key={i} p={p} tiebreakLabel={rules.tiebreakLabel} done={done} advanced={done && !p.absent && p.rank != null && p.rank <= passCount} final={final} winner={winner} third={third}
             toThird={done && match.loserAdvances === true && p.rank === 2}
-            action={!canAbsent || p.isMe ? undefined
-              // 追加勝負の途中は同卓の人は取り消せない（サーバーが 409）
-              : p.absent && tiebreak ? undefined
-              : p.absent ? { label: "取り消す", ariaLabel: `${p.displayName}の欠席を取り消す`, disabled: busy, onClick: () => onAbsent(i, false) }
-              : canMark && !reported(p) ? { label: "欠席にする", ariaLabel: `${p.displayName}を欠席にする`, disabled: busy, onClick: () => setAbsentAsk(i) }
-              : undefined} />
+            action={absentRowAction(ops, p, i, busy, (index) => onAbsent?.(index, false), setAbsentAsk)} />
         ))}
         {pendingSeats.map((label, i) => (
           <div key={i} className="flex h-10 items-center rounded-xl border border-dashed border-[color:var(--eb-line)] px-3 text-[13px] text-[color:var(--eb-ink-muted)]">
@@ -754,90 +631,10 @@ function MatchCard({
           </div>
         ))}
       </div>
-      {meAbsent && (
-        <>
-          <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">
-            {redo ? "あなたは欠席になっています。来ていた場合は申請してください。同卓の人が承認すると結果を決め直します"
-              : "あなたは欠席になっています。結果を申告すると欠席が外れます"}
-          </p>
-          <Button variant="primary" className="mt-3" disabled={busy} onClick={redoNoValue ? () => setRedoAsk(true) : onInput}>
-            {redo ? "来ていたことを申請する" : winner ? "勝敗を申告" : "結果を申告"}
-          </Button>
-        </>
-      )}
-      {absentPick && !hideReport && canReport && (
-        <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">
-          あなたは欠席になっています。{pickRank ? "着順を選ぶ" : `${rules.tiebreakLabel}を申告する`}と欠席が外れます
-        </p>
-      )}
-      {redoAsk && (
-        <BottomSheet open title="来ていたことを申請する" onClose={() => setRedoAsk(false)}>
-          <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">同卓の人が承認すると、{pickRank ? "着順選び" : rules.tiebreakLabel}からやり直します</p>
-          <div className="mt-6 flex gap-2">
-            <Button variant="secondary" onClick={() => setRedoAsk(false)}>戻る</Button>
-            <Button variant="primary" disabled={busy} onClick={async () => { await onRedoRequest?.(); setRedoAsk(false); }}>申請する</Button>
-          </div>
-        </BottomSheet>
-      )}
-      {absentAsk != null && players[absentAsk] && (
-        <BottomSheet open title="欠席にする" onClose={() => setAbsentAsk(null)}>
-          <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">{players[absentAsk].displayName}さんを欠席にします。欠席の人はこの卓で最下位になります</p>
-          <div className="mt-6 flex gap-2">
-            <Button variant="secondary" onClick={() => setAbsentAsk(null)}>戻る</Button>
-            <Button variant="danger" disabled={busy} onClick={async () => { await onAbsent?.(absentAsk, true); setAbsentAsk(null); }}>欠席にする</Button>
-          </div>
-        </BottomSheet>
-      )}
-      {/* 席がまだ埋まっていない卓は、席待ちの案内（上の「〜を待っています」）を優先する */}
-      {waitingRedo && iAmIn && !hideReport && pendingSeats.length === 0 && (
-        <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-ink-muted)]">前の卓で「来ていた」の申請を確認中です。確認が終わるまでお待ちください。</p>
-      )}
-      {/* 麻雀（新方式）: 確定を止めている理由は、対象でない人にも見せる */}
-      {!done && match.totalMismatch != null && (
-        <p role="alert" className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">{mahjongTotalMessage(match.totalMismatch)}</p>
-      )}
-      {!done && match.rankConflict && (
-        <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">着順が重なっています。同点の人は着順を選び直してください</p>
-      )}
-      {/* 自分の卓は本番でも申告可。デモは他卓を自動で進められる。 */}
-      {!hideReport && !done && iAmIn && canReport && !meAbsent && (
-        winner ? (
-          // 勝者を申告する種目（ビリヤード）: 2人の申告が一致するまで出し直せる
-          <>
-            {disputed ? (
-              <p role="alert" className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">申告が食い違っています。2人で確かめて、どちらかが出し直してください</p>
-            ) : match.myClaim != null && (
-              <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-green-text)]">申告済み・相手の申告待ち</p>
-            )}
-            {match.myClaim != null && (
-              <p className="mt-1 text-[15px] text-[color:var(--eb-ink)]">あなたの申告: {match.myClaim === "me" ? "自分の勝ち" : "相手の勝ち"}</p>
-            )}
-            <Button variant={match.myClaim != null ? "secondary" : "primary"} onClick={onInput} className="mt-3">
-              {disputed ? "申告を出し直す" : match.myClaim != null ? "申告を修正" : "勝敗を申告"}
-            </Button>
-          </>
-        ) : tiebreak && !match.tiebreakMine ? (
-          <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-ink-muted)]">{pickRank ? "同点の人が着順を選んでいます" : `${rules.tiebreakLabel}待ち`}</p>
-        ) : (
-          <>
-            {tiebreak && match.tiebreakSubmitted && (
-              <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-green-text)]">
-                {pickRank ? "着順を選びました・同点の相手待ち" : `${rules.tiebreakLabel}申告済み・相手待ち`}
-              </p>
-            )}
-            <Button variant="primary" onClick={onInput} className="mt-3">
-              {tiebreak
-                ? match.tiebreakSubmitted ? "申告を修正" : pickRank ? "着順を選ぶ" : `${rules.tiebreakLabel}を申告`
-                : match.players.find((p) => p.isMe)?.points != null ? "申告を修正" : "結果を申告"}
-            </Button>
-          </>
-        )
-      )}
-      {!mine && !done && !iAmIn && demo && canReport && (
-        <button type="button" onClick={onInput} className="mt-2 self-start text-[13px] text-[color:var(--eb-ink-muted)] underline">
-          この卓を進める（デモ）
-        </button>
-      )}
+      <AbsentConfirmSheet target={absentAsk == null ? undefined : players[absentAsk]} busy={busy}
+        onClose={() => setAbsentAsk(null)} onConfirm={() => onAbsent?.(absentAsk!, true)} />
+      <MatchActions ops={ops} match={match} rules={rules} mine={mine} hideReport={hideReport} demo={demo} busy={busy}
+        onInput={onInput} onRedoRequest={onRedoRequest} />
     </GlassCard>
   );
 }
@@ -848,12 +645,13 @@ function RedoNotice({ match, rules, busy, onAct }: {
   onAct: (action: "redoWithdraw" | "redoApprove" | "redoReject") => void | Promise<void>;
 }) {
   const [ask, setAsk] = useState<"redoApprove" | "redoReject" | null>(null);
+  const w = useContext(CsWordsContext);
   const request = match.redoRequest;
   if (!request) return null;
   if (request.mine) {
     return (
       <GlassCard tone="gold" padding="md">
-        <p className="text-[15px] font-bold text-[color:var(--eb-ink)]">{match.label}に来ていたことを申請中です。同卓の人の承認を待っています</p>
+        <p className="text-[15px] font-bold text-[color:var(--eb-ink)]">{match.label}{w("に来ていたことを申請中です。同卓の人の承認を待っています")}</p>
         <Button variant="secondary" className="mt-3" disabled={busy} onClick={() => onAct("redoWithdraw")}>申請を取り下げる</Button>
       </GlassCard>
     );
@@ -880,8 +678,8 @@ function RedoNotice({ match, rules, busy, onAct }: {
         <BottomSheet open title={approve ? "申請を承認する" : "申請を却下する"} onClose={() => setAsk(null)}>
           <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">
             {approve
-              ? `${request.displayName}さんが来ていたと認めます。この卓の結果を決め直し、次の卓へ進んだ人が入れ替わることがあります`
-              : `${request.displayName}さんの申請を却下します。この卓の結果は変わりません`}
+              ? w(`${request.displayName}さんが来ていたと認めます。この卓の結果を決め直し、次の卓へ進んだ人が入れ替わることがあります`)
+              : w(`${request.displayName}さんの申請を却下します。この卓の結果は変わりません`)}
           </p>
           {value}
           <div className="mt-6 flex gap-2">
@@ -893,63 +691,6 @@ function RedoNotice({ match, rules, busy, onAct }: {
         </BottomSheet>
       )}
     </GlassCard>
-  );
-}
-
-/** 選手の行: [着順] [アバター] [名前＋補足] [点数]。確定した卓だけ着順と点数を出す。 */
-function PlayerRow({ p, tiebreakLabel = "", done, advanced, final, winner = false, third = false, toThird = false, action }: {
-  p: PubCsPlayer; tiebreakLabel?: string; done: boolean; advanced: boolean; final: boolean; winner?: boolean; third?: boolean; toThird?: boolean;
-  /** 欠席にする／取り消す（同卓の人だけに出す） */
-  action?: { label: string; ariaLabel: string; disabled?: boolean; onClick: () => void };
-}) {
-  // 勝者を申告する種目は確定まで points が空なので、申告済みかは claimed で見る
-  const reported = winner ? p.claimed === true : p.points != null;
-  const sub = p.absent ? "欠席" : done
-    ? advanced ? (third ? "3位" : final && p.rank === 1 ? "優勝" : "次のラウンドへ進出") : toThird ? "3位決定戦へ" : null
-    : p.tied ? `同点・${tiebreakLabel}` : reported ? "申告済み" : "まだ申告していません";
-  return (
-    <div
-      data-cs-row
-      data-advanced={advanced ? "true" : "false"}
-      className="flex h-12 items-center gap-3 rounded-xl px-2"
-      style={{ background: advanced ? GREEN_TINT : p.isMe ? GOLD_TINT : "transparent" }}
-    >
-      {done && (
-        <span
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px] font-bold tabular-nums"
-          style={advanced ? { background: "var(--eb-green)", color: "#fff" } : { background: "var(--eb-tint)", color: "var(--eb-ink)" }}
-        >
-          {p.rank ?? "—"}
-        </span>
-      )}
-      <Avatar src={p.pictureUrl} name={p.displayName} size={36} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <span className="truncate text-[15px] font-bold text-[color:var(--eb-ink)]">{p.displayName}</span>
-          {p.isMe && <span className="shrink-0 text-[11px] font-bold text-[color:var(--eb-gold-text)]">あなた</span>}
-          {p.seed && <span className="shrink-0 text-[11px] font-bold text-[color:var(--eb-ink-muted)]">シード</span>}
-        </div>
-        {sub && (
-          <div className={`text-[12px] ${!done && reported ? "text-[color:var(--eb-green-text)]" : "text-[color:var(--eb-ink-muted)]"}`}>{sub}</div>
-        )}
-      </div>
-      {action && (
-        <button type="button" aria-label={action.ariaLabel} onClick={action.onClick} disabled={action.disabled}
-          className="h-11 shrink-0 rounded-xl px-2 text-[14px] font-bold text-[color:var(--eb-ink-muted)] underline disabled:opacity-40">
-          {action.label}
-        </button>
-      )}
-      {done && (
-        <span className="shrink-0 text-[15px] font-bold tabular-nums text-[color:var(--eb-ink)]">
-          {winner ? (p.rank == null ? "—" : p.rank === 1 ? "勝" : "敗") : p.points != null ? fmtPoints(p.points) : "—"}
-          {p.tiebreakValues && (
-            <span className="block text-right text-[11px] font-bold text-[color:var(--eb-ink-muted)]">
-              {tiebreakLabel} {p.tiebreakValues.map(fmtPoints).join(" / ")}
-            </span>
-          )}
-        </span>
-      )}
-    </div>
   );
 }
 
@@ -1169,6 +910,7 @@ function ChipsInputSheet({ match, rules, advancement, busy, error, submitLabel, 
   onClose: () => void;
   onReport: (points: number) => void;
 }) {
+  const w = useContext(CsWordsContext);
   const tiebreak = match.status === "tiebreak";
   const label = tiebreak ? `${rules.tiebreakLabel}の${rules.scoreLabel}` : rules.reportLabel;
   // 「申告を修正」で開いたときは前回の値を入れておく（追加勝負中は今の回に送った値）
@@ -1188,7 +930,7 @@ function ChipsInputSheet({ match, rules, advancement, busy, error, submitLabel, 
               : `${fmtPoints(value)}${rules.unit}で申告します。よろしいですか？`}
           </p>
           <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">
-            {FINAL_NOTE}
+            {w(FINAL_NOTE)}
           </p>
           {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
           <div className="mt-6 flex gap-2">

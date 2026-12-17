@@ -34,13 +34,13 @@ test("ポーカーは /api/poker/cs を読む", async () => {
 test("申告はチップだけを入れ、確認をはさんでから /api/poker/cs/match に送る（着順は入れない）", async () => {
   mockGet(event());
   render(<MahjongCsView game="poker" />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "チップを入れる" }));
   expect(screen.queryByText("着")).toBeNull();
   expect(screen.queryByText("最終持ち点")).toBeNull();
   fireEvent.change(screen.getByLabelText("終了時のチップ"), { target: { value: "12000" } });
   fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
   expect(screen.getByText("12,000チップで申告します。よろしいですか？")).toBeInTheDocument();
-  expect(screen.getByText("卓の全員が入れた時点で確定し、そのあとは直せません。")).toBeInTheDocument();
+  expect(screen.getByText("この試合の全員が入れた時点で確定し、そのあとは直せません。")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/poker/cs/match", expect.objectContaining({
     method: "PATCH", body: JSON.stringify({ csEventId: "cs1", matchId: "F", points: 12000, expectedStatus: "reporting" }),
@@ -50,7 +50,7 @@ test("申告はチップだけを入れ、確認をはさんでから /api/poker
 test("確認で「戻る」を押すと送らず、入力した値に戻れる", async () => {
   mockGet(event());
   render(<MahjongCsView game="poker" />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "チップを入れる" }));
   fireEvent.change(screen.getByLabelText("終了時のチップ"), { target: { value: "500" } });
   fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
   fireEvent.click(screen.getByRole("button", { name: "戻る" }));
@@ -62,7 +62,7 @@ test("確認で「戻る」を押すと送らず、入力した値に戻れる",
 test("チップは 0〜1,000,000 の整数。空欄と上限超えは確認へ進めない", async () => {
   mockGet(event());
   render(<MahjongCsView game="poker" />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "チップを入れる" }));
   expect(screen.getByRole("button", { name: "確認へ進む" })).toBeDisabled();
   fireEvent.change(screen.getByLabelText("終了時のチップ"), { target: { value: "1000001" } });
   expect(screen.getByRole("button", { name: "確認へ進む" })).toBeDisabled();
@@ -79,7 +79,7 @@ test("追加ハンドの対象のときだけ「追加ハンドを申告」が�
   mockGet(ev);
   render(<MahjongCsView game="poker" />);
   fireEvent.click(await screen.findByRole("button", { name: "追加ハンドを申告" }));
-  expect(screen.queryByRole("button", { name: "結果を申告" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "チップを入れる" })).toBeNull();
   fireEvent.change(screen.getByLabelText("追加ハンドのチップ"), { target: { value: "300" } });
   fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
   expect(screen.getByText("追加ハンドの300チップで申告します。よろしいですか？")).toBeInTheDocument();
@@ -98,8 +98,14 @@ test("追加ハンド中の卓は状態の札が「追加ハンド」になる",
   mockGet(ev);
   render(<MahjongCsView game="poker" />);
   const mine = await screen.findByRole("region", { name: "あなたの卓" });
-  expect(within(mine).getByText("追加ハンド")).toBeInTheDocument();
-  expect(within(mine).queryByText("結果待ち")).toBeNull();
+  expect(within(mine).getByText("同点のため追加ハンドです")).toBeInTheDocument();
+  // トーナメント表の状態の文字と、試合の画面の状態の札
+  expect(screen.getByRole("button", { name: "決勝（同点・追加ハンド）をひらく" })).toBeInTheDocument();
+  fireEvent.click(within(mine).getByRole("button", { name: "試合をひらく" }));
+  const match = screen.getByRole("region", { name: "試合" });
+  expect(within(match).getByText("同点")).toBeInTheDocument();
+  expect(within(match).getAllByText("同点・追加ハンド").length).toBeGreaterThan(0);
+  expect(within(match).queryByText("対戦中")).toBeNull();
 });
 
 test("追加ハンドを送った後は「追加ハンド申告済み・相手待ち」と出て、ボタンは「申告を修正」", async () => {
@@ -136,7 +142,7 @@ test("卓の状態が変わって 409 が返ったら、シートを閉じて CS
     return { ok: true, json: async () => (url === "/api/poker/cs" ? { event: ev, entered: true } : { success: true }) };
   }) as jest.Mock;
   render(<MahjongCsView game="poker" />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "チップを入れる" }));
   fireEvent.change(screen.getByLabelText("終了時のチップ"), { target: { value: "500" } });
   fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
@@ -182,7 +188,7 @@ test("409 のあとに出たエラー文は、次の取り直しが成功した�
     return { ok: true, json: async () => (url === "/api/poker/cs" ? { event: ev, entered: true } : { success: true }) };
   }) as jest.Mock;
   render(<MahjongCsView game="poker" />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "チップを入れる" }));
   fireEvent.change(screen.getByLabelText("終了時のチップ"), { target: { value: "500" } });
   fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
@@ -198,7 +204,12 @@ test("8人卓でも全員の行が出て、申告ボタンが出る", async () =
   mockGet(ev);
   render(<MahjongCsView game="poker" />);
   const mine = await screen.findByRole("region", { name: "あなたの卓" });
-  expect(mine.querySelectorAll("[data-cs-row]")).toHaveLength(8);
-  expect(within(mine).getByText("相手7")).toBeInTheDocument();
-  expect(within(mine).getByRole("button", { name: "結果を申告" })).toBeInTheDocument();
+  expect(within(mine).getByRole("button", { name: "チップを入れる" })).toBeInTheDocument();
+  // 名前の一覧は試合の画面（自分が一番上）。そこからも申告できる
+  fireEvent.click(within(mine).getByRole("button", { name: "試合をひらく" }));
+  const match = screen.getByRole("region", { name: "試合" });
+  expect(match.querySelectorAll("[data-cs-row]")).toHaveLength(8);
+  expect(within(match).getByText("この試合の8人")).toBeInTheDocument();
+  expect(within(match).getByText("相手7")).toBeInTheDocument();
+  expect(within(match).getByRole("button", { name: "チップを入れる" })).toBeInTheDocument();
 });

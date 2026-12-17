@@ -29,6 +29,11 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
   const myEntry = manual
     ? (mine ? { state: mine.state, waitlistPosition: waitlistPosition(entries, userId) } : null)
     : (legacyEntered ? { state: "confirmed" as const, waitlistPosition: null } : null);
+  // 大会内だけの連番。内部IDやそのハッシュを公開しない。
+  const playerKeys = new Map<string, string>();
+  for (const p of [...event.entrants, ...event.rounds.flatMap((r) => r.matches.flatMap((m) => m.players))]) {
+    if (!playerKeys.has(p.lineUserId)) playerKeys.set(p.lineUserId, `player-${playerKeys.size}`);
+  }
   const seedIds = new Set(event.entrants.filter((e) => e.seed).map((e) => e.lineUserId));
   const player = (
     p: { lineUserId: string; displayName: string; pictureUrl?: string; points?: number | null; rank?: number | null; absent?: boolean },
@@ -39,6 +44,7 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
     // 旧形式のビリヤードは結果が won にある（rank はリーグのシード順位）。表示だけ着順に直す
     const legacyRank = winner && !manual ? legacyWinRank(p) : undefined;
     return {
+      playerKey: playerKeys.get(p.lineUserId)!,
       displayName: p.displayName,
       pictureUrl: p.pictureUrl ?? "",
       // 旧形式はポーカーが chips、ダーツが score に値を持つ（管理画面と同じ補い方）
@@ -99,7 +105,7 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
     podium: podium ? {
       gold: nameOf(podium.gold), silver: nameOf(podium.silver), bronze: nameOf(podium.bronze),
     } : null,
-    entrants: event.entrants.map((e) => ({ displayName: e.displayName, pictureUrl: e.pictureUrl ?? "", tier: e.tier, rank: e.rank, seed: e.seed, isMe: e.lineUserId === userId })),
+    entrants: event.entrants.map((e) => ({ playerKey: playerKeys.get(e.lineUserId)!, displayName: e.displayName, pictureUrl: e.pictureUrl ?? "", tier: e.tier, rank: e.rank, seed: e.seed, isMe: e.lineUserId === userId })),
     rounds: rounds.map((r) => ({
       type: r.type,
       label: r.label,
