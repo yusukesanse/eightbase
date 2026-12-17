@@ -116,7 +116,9 @@ describe.each(PLAYFUL)("大会の画面（%s）", (game) => {
   test("始まる前・対戦中は YOUR MATCH。自分の札は墨の3px、自分の行は黄緑", () => {
     view(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木"), p("佐藤")])), "a");
     expect(kickers()).toEqual(["YOUR MATCH"]);
-    expect(mascots()).toBe(0);
+    // 試合をひらかなくても、帯の中に吹き出しとキャラクターが見える
+    expect(within(screen.getByRole("region", { name: "あなたの卓" })).getByText("終わったら入れてね")).toBeInTheDocument();
+    expect(mascots()).toBe(1);
     expect(screen.getByRole("region", { name: "あなたの卓" })).toHaveStyle({ background: "#d9ff00" });
     const tile = screen.getByRole("button", { name: n.a });
     expect(tile).toHaveStyle({ border: "3px solid #212121" });
@@ -138,11 +140,26 @@ describe.each(PLAYFUL)("大会の画面（%s）", (game) => {
     expect(mascots()).toBe(1);
   });
 
-  test("同点・欠席で確定のときは英字を出さない", () => {
+  test("申告したあとは言葉だけ消え、キャラクターは帯にも試合の画面にも残る", () => {
+    view(game, bracket(match("a", "準決勝A卓", [p("自分", 100), p("田中"), p("鈴木"), p("佐藤")])), "a");
+    expect(shown()).toEqual([]);
+    expect(mascots()).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: n.a }));
+    expect(shown()).toEqual([]);
+    expect(mascots()).toBe(1);
+  });
+
+  test("自分がいない試合の画面には出さない", () => {
+    view(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中"), p("鈴木"), p("佐藤")])), "a");
+    fireEvent.click(screen.getByRole("button", { name: n.b }));
+    expect(mascots()).toBe(0);
+  });
+
+  test("同点・欠席で確定のときは英字を出さない（キャラクターは出す）", () => {
     view(game, bracket(match("a", "準決勝A卓", [p("自分", 100, null, { tied: true, tiebreakPending: true }), p("田中", 100, null, { tied: true }), p("鈴木", 300), p("佐藤", 400)],
       { status: "tiebreak", tiebreakMine: true, tiebreakRound: 1 })), "a");
     expect(kickers()).toEqual([]);
-    expect(mascots()).toBe(0);
+    expect(mascots()).toBe(1);
   });
 
   test("優勝の画面: キャラクターは「優勝」の左右の2つ。飾りは上の2つだけ", () => {
