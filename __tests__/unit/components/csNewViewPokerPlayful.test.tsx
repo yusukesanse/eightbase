@@ -1,12 +1,13 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
 import { CsNewView } from "@/components/mahjong/cs/CsNewView";
-import { CS_RULES } from "@/lib/gameCsRules";
-import type { PubCsEvent } from "@/components/mahjong/cs/types";
+import { CS_RULES, type CsGame } from "@/lib/gameCsRules";
+import type { PubCsEvent, PubCsPlayer } from "@/components/mahjong/cs/types";
 
-// ポーカーのCSだけに付ける見た目（キャラクターと吹き出し）。出し分けと、ほかの種目に出ないことを固定する。
+// 遊び心のある見た目（キャラクターと吹き出し・黄緑の帯）。CS_PLAYFUL_GAMES の種目に出ることと、ほかの種目に出ないことを固定する。
+// （ファイル名はポーカーで作ったときのまま）
 type P = { displayName: string; pictureUrl: string; points: number | null; rank: number | null; seed: boolean; isMe: boolean; [k: string]: unknown };
 const p = (name: string, points: number | null = null, rank: number | null = null, over: Record<string, unknown> = {}): P =>
   ({ playerKey: `sample-${name}`, displayName: name, pictureUrl: "", points, rank, seed: false, isMe: name === "自分", ...over });
@@ -24,21 +25,38 @@ const bracket = (a: unknown, f: unknown = match("f", "決勝卓", [], { advanceC
 ];
 const BUBBLES = ["終わったら入れてね", "あとはあなただけ！", "もう1回だけ勝負！", "勝てば優勝！"];
 const mascots = () => document.querySelectorAll("[data-cs-mascot]").length;
-/** ポーカーで描いて、指定の試合をひらく */
-const openPoker = async (rounds: unknown[], tile: RegExp) => {
+/** 遊び心のある見た目にした種目（csSchedule の CS_PLAYFUL_GAMES と同じ並び） */
+const PLAYFUL = ["poker", "darts"] as const;
+const PLAIN = ["mahjong", "billiards"] as const;
+/** 一覧の札と試合の画面の呼び名（実物の卓がある麻雀は卓名のまま・「卓」） */
+const names = (game: CsGame) => game === "mahjong"
+  ? { a: /^準決勝A卓（/, b: /^準決勝B卓（/, f: /^決勝卓（/, region: "卓" }
+  : { a: /^第1試合/, b: /^第2試合/, f: /^決勝/, region: "試合" };
+/** 指定の種目で描いて、指定の試合をひらく */
+const openMatch = async (game: CsGame, rounds: unknown[], tile: RegExp) => {
   global.fetch = jest.fn(async (url: string) => ({ ok: true, json: async () =>
-    url === "/api/poker/cs" ? { event: event(rounds), entered: true } : { success: true } })) as jest.Mock;
-  render(<MahjongCsView game="poker" />);
+    url === `/api/${game}/cs` ? { event: event(rounds), entered: true } : { success: true } })) as jest.Mock;
+  render(<MahjongCsView game={game} />);
   fireEvent.click(await screen.findByRole("button", { name: tile }));
-  return screen.getByRole("region", { name: "試合" });
+  return screen.getByRole("region", { name: names(game).region });
 };
 const shown = () => BUBBLES.filter((text) => screen.queryByText(text));
+/** 大会の画面をそのまま描く */
+const view = (game: CsGame, rounds: unknown[], myMatchId: string | undefined, over: Record<string, unknown> = {}, props: Partial<React.ComponentProps<typeof CsNewView>> = {}) =>
+  render(<CsNewView event={event(rounds, over) as unknown as PubCsEvent} game={game} rules={CS_RULES[game]} demo={false} busy={false} dateLabel="12月17日（木）"
+    myMatchId={myMatchId} finished={false} podium={[]} places={3} myPlace={undefined} notices={null}
+    onInput={() => {}} onAbsent={() => {}} onRedoRequest={() => {}} {...props} />);
+const doneA = match("a", "準決勝A卓", [p("田中", 300, 1), p("自分", 200, 2), p("鈴木", 100, 3), p("佐藤", 50, 4)], { status: "completed" });
 
 afterEach(() => jest.restoreAllMocks());
 
-describe("自分の枠の吹き出し（ポーカー）", () => {
+describe.each(PLAYFUL)("自分の枠の吹き出し（%s）", (game) => {
+  const n = names(game);
+  // 同点のときの文: 追加の勝負をする種目は「もう1回だけ勝負！」
+  const tieText = "もう1回だけ勝負！";
+
   test("まだ申告していない: 「終わったら入れてね」", async () => {
-    await openPoker(bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木")])), /^第1試合/);
+    await openMatch(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木"), p("佐藤", 50)])), n.a);
     expect(shown()).toEqual(["終わったら入れてね"]);
     expect(mascots()).toBeGreaterThan(0);
     // 飾りは読み上げない・押せない
@@ -48,60 +66,103 @@ describe("自分の枠の吹き出し（ポーカー）", () => {
   });
 
   test("残りが自分だけ: 「あとはあなただけ！」（欠席の人は数えない）", async () => {
-    await openPoker(bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木", null, null, { absent: true })])), /^第1試合/);
+    await openMatch(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木", null, null, { absent: true }), p("佐藤", 50)])), n.a);
     expect(shown()).toEqual(["あとはあなただけ！"]);
   });
 
-  test("同点で自分が追加ハンド: 「もう1回だけ勝負！」。出し終えたら出さない", async () => {
+  test("同点で自分が対象: 同点の文。出し終えたら出さない", async () => {
     const tied = (over: Record<string, unknown>) => match("a", "準決勝A卓",
-      [p("自分", 100, null, { tied: true, tiebreakPending: true }), p("田中", 100, null, { tied: true }), p("鈴木", 300)],
-      { status: "tiebreak", tiebreakMine: true, tiebreakRound: 1, ...over });
-    await openPoker(bracket(tied({ tiebreakSubmitted: false })), /^第1試合/);
-    expect(shown()).toEqual(["もう1回だけ勝負！"]);
+      [p("自分", 100, null, { tied: true, tiebreakPending: true }), p("田中", 100, null, { tied: true }), p("鈴木", 300), p("佐藤", 400)],
+      { status: "tiebreak", tiebreakMine: true, tiebreakRound: 1, tieRankOptions: [3, 4], ...over });
+    await openMatch(game, bracket(tied({ tiebreakSubmitted: false })), n.a);
+    expect(shown()).toEqual([tieText]);
     cleanup();
-    await openPoker(bracket(tied({ tiebreakSubmitted: true })), /^第1試合/);
+    await openMatch(game, bracket(tied({ tiebreakSubmitted: true })), n.a);
     expect(shown()).toEqual([]);
   });
 
-  test("決勝で申告前: 残りが自分だけでも「勝てば優勝！」。決勝の同点は同点の文言", async () => {
-    const final = (players: P[], over: Record<string, unknown> = {}) => bracket(
-      match("a", "準決勝A卓", [p("田中", 300, 1), p("自分", 200, 2)], { status: "completed" }),
-      match("f", "決勝卓", players, { advanceCount: 3, ...over }));
-    await openPoker(final([p("自分"), p("田中", 100), p("渡辺", 50)]), /^決勝/);
+  test("決勝で申告前: 残りが自分だけでも「勝てば優勝！」。決勝の同点は同点の文言。キャラクターは黄緑の丸にのる", async () => {
+    const final = (players: P[], over: Record<string, unknown> = {}) => bracket(doneA, match("f", "決勝卓", players, { advanceCount: 3, ...over }));
+    await openMatch(game, final([p("自分"), p("田中", 100), p("渡辺", 50), p("中村", 30)]), n.f);
     expect(shown()).toEqual(["勝てば優勝！"]);
+    expect(document.querySelector("[data-cs-mascot]")!.parentElement).toHaveClass("bg-[#d9ff00]");
     cleanup();
-    await openPoker(final([p("自分", 100, null, { tied: true, tiebreakPending: true }), p("田中", 100, null, { tied: true })],
-      { status: "tiebreak", tiebreakMine: true, tiebreakRound: 1 }), /^決勝/);
-    expect(shown()).toEqual(["もう1回だけ勝負！"]);
+    await openMatch(game, final([p("自分", 100, null, { tied: true, tiebreakPending: true }), p("田中", 100, null, { tied: true }), p("渡辺", 50), p("中村", 30)],
+      { status: "tiebreak", tiebreakMine: true, tiebreakRound: 1, tieRankOptions: [1, 2] }), n.f);
+    expect(shown()).toEqual([tieText]);
   });
 
   test("申告ずみ・確定・自分がいない試合・席待ちでは出さない", async () => {
-    await openPoker(bracket(match("a", "準決勝A卓", [p("自分", 100), p("田中"), p("鈴木")])), /^第1試合/);
+    await openMatch(game, bracket(match("a", "準決勝A卓", [p("自分", 100), p("田中"), p("鈴木"), p("佐藤")])), n.a);
     expect(shown()).toEqual([]);
     cleanup();
-    await openPoker(bracket(match("a", "準決勝A卓", [p("自分", 100, 2), p("田中", 300, 1)], { status: "completed" }),
-      match("f", "決勝卓", [p("田中"), p("自分")], { advanceCount: 3, pendingSeats: ["準決勝B卓 1位"] })), /^第1試合/);
+    const waitingFinal = match("f", "決勝卓", [p("田中"), p("自分")], { advanceCount: 3, pendingSeats: ["準決勝B卓 1位", "準決勝B卓 2位"] });
+    await openMatch(game, bracket(doneA, waitingFinal), n.a);
     expect(shown()).toEqual([]);
     cleanup();
     // 席待ちの決勝（まだ申告できない）
-    await openPoker(bracket(match("a", "準決勝A卓", [p("自分", 100, 2), p("田中", 300, 1)], { status: "completed" }),
-      match("f", "決勝卓", [p("田中"), p("自分")], { advanceCount: 3, pendingSeats: ["準決勝B卓 1位"] })), /^決勝/);
+    await openMatch(game, bracket(doneA, waitingFinal), n.f);
     expect(shown()).toEqual([]);
     cleanup();
-    await openPoker(bracket(match("a", "準決勝A卓", [p("自分"), p("田中")])), /^第2試合/);
+    await openMatch(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中"), p("鈴木"), p("佐藤")])), n.b);
     expect(shown()).toEqual([]);
   });
 });
 
-describe("ほかの種目", () => {
-  test.each(["mahjong", "darts", "billiards"] as const)("%s の新しい画面にはキャラクターも吹き出しも出ない", (game) => {
-    const ev = event(bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木"), p("佐藤")]))) as unknown as PubCsEvent;
-    render(<CsNewView event={ev} game={game} rules={CS_RULES[game]} demo={false} busy={false} dateLabel="12月17日（木）"
-      myMatchId="a" finished={false} podium={[]} places={3} myPlace={undefined} notices={null}
-      onInput={() => {}} onAbsent={() => {}} onRedoRequest={() => {}} />);
+describe.each(PLAYFUL)("大会の画面（%s）", (game) => {
+  const n = names(game);
+  const kickers = () => ["YOUR MATCH", "NEXT: FINAL"].filter((text) => screen.queryByText(text));
+
+  test("始まる前・対戦中は YOUR MATCH。自分の札は墨の3px、自分の行は黄緑", () => {
+    view(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木"), p("佐藤")])), "a");
+    expect(kickers()).toEqual(["YOUR MATCH"]);
     expect(mascots()).toBe(0);
-    fireEvent.click(screen.getByRole("button", { name: game === "mahjong" ? /^準決勝A卓（/ : /^第1試合/ }));
-    expect(screen.getByRole("region", { name: game === "mahjong" ? "卓" : "試合" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "あなたの卓" })).toHaveStyle({ background: "#d9ff00" });
+    const tile = screen.getByRole("button", { name: n.a });
+    expect(tile).toHaveStyle({ border: "3px solid #212121" });
+    expect(screen.getByRole("button", { name: n.b })).toHaveStyle({ border: "2px solid #212121" });
+    expect(within(tile).getByText("自分").parentElement).toHaveStyle({ background: "#d9ff00" });
+    // 黄緑の帯の中の主ボタンは墨地に白文字
+    expect(within(screen.getByRole("region", { name: "あなたの卓" })).getByRole("button", { name: /を入れる$/ })).toHaveClass("!bg-[#212121]", "!text-white");
+  });
+
+  test("確定した札でも、自分の行は黄緑（勝ち抜けの緑にしない）", () => {
+    view(game, bracket(doneA, match("f", "決勝卓", [p("田中"), p("自分")], { advanceCount: 3, pendingSeats: ["準決勝B卓 1位", "準決勝B卓 2位"] })), "f");
+    expect(within(screen.getByRole("button", { name: n.a })).getByText("自分").parentElement).toHaveStyle({ background: "#d9ff00" });
+  });
+
+  test("決勝の相手待ちは NEXT: FINAL とキャラクター", () => {
+    view(game, bracket(doneA, match("f", "決勝卓", [p("田中"), p("自分")], { advanceCount: 3, pendingSeats: ["準決勝B卓 1位", "準決勝B卓 2位"] })), "f");
+    expect(kickers()).toEqual(["NEXT: FINAL"]);
+    expect(within(screen.getByRole("region", { name: "あなたの卓" })).getByText("NEXT: FINAL")).toBeInTheDocument();
+    expect(mascots()).toBe(1);
+  });
+
+  test("同点・欠席で確定のときは英字を出さない", () => {
+    view(game, bracket(match("a", "準決勝A卓", [p("自分", 100, null, { tied: true, tiebreakPending: true }), p("田中", 100, null, { tied: true }), p("鈴木", 300), p("佐藤", 400)],
+      { status: "tiebreak", tiebreakMine: true, tiebreakRound: 1 })), "a");
+    expect(kickers()).toEqual([]);
+    expect(mascots()).toBe(0);
+  });
+
+  test("優勝の画面: キャラクターは「優勝」の左右の2つ。飾りは上の2つだけ", () => {
+    const f = match("f", "決勝卓", [p("田中", 900, 1), p("自分", 700, 2), p("渡辺", 500, 3), p("中村", 300, 4)], { status: "completed", advanceCount: 3 });
+    view(game, bracket(doneA, f), undefined, { status: "finished", champion: { displayName: "田中", pictureUrl: "" } },
+      { finished: true, podium: f.players as unknown as PubCsPlayer[], myPlace: 2 });
+    const stage = screen.getByRole("region", { name: "表彰台" });
+    expect(stage.querySelectorAll("[data-cs-mascot]")).toHaveLength(2);
+    expect(mascots()).toBe(2);
+    expect(stage.querySelectorAll("span.absolute.opacity-90")).toHaveLength(2);
+    expect(screen.getByRole("region", { name: "あなたの結果" })).toHaveStyle({ borderColor: "#212121" });
+  });
+});
+
+describe("ほかの種目", () => {
+  test.each(PLAIN)("%s の新しい画面にはキャラクターも吹き出しも出ない", (game) => {
+    view(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木"), p("佐藤")])), "a");
+    expect(mascots()).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: names(game).a }));
+    expect(screen.getByRole("region", { name: names(game).region })).toBeInTheDocument();
     expect(mascots()).toBe(0);
     expect(shown()).toEqual([]);
     expect(screen.queryByText("YOUR MATCH")).toBeNull();

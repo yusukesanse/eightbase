@@ -513,7 +513,7 @@ function Champion({ event, rules, podium, places, myPlace }: CsNewViewProps) {
             <Avatar src={winner.pictureUrl} name={winner.displayName} size={76} style={{ boxShadow: `0 0 0 3px ${MEDAL[1]}`, background: "#fff" }} />
           </Laurel>
           {playful ? (
-            // ポーカー: 墨の文字に黄緑のマーカー、左右に傾いたキャラクター（カップと月桂冠は金のまま）
+            // 遊び心のある見た目: 墨の文字に黄緑のマーカー、左右に傾いたキャラクター（カップと月桂冠は金のまま）
             <div className="mt-1 flex items-end justify-center gap-3">
               <CsMascot size={64} smile rotate={-18} />
               <span className="px-2 text-[44px] font-black leading-tight" style={{ ...serif, color: PLAY_INK, background: `linear-gradient(transparent 62%, ${PLAY_LIME} 62%, ${PLAY_LIME} 92%, transparent 92%)` }}>優勝</span>
@@ -707,7 +707,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, acti
         )}
         {/* 決勝は地が濃いので、行は白い面の上に並べる（行の色が透けて読めなくなるのを防ぐ） */}
         {final ? <div className="flex flex-col gap-2 rounded-[22px] bg-white p-2 empty:hidden">{others}</div>
-          // ポーカー: ほかの人の枠は墨の2px（共有の行の部品は変えず、ここで枠だけ上書きする）
+          // 遊び心のある見た目: ほかの人の枠は墨の2px（共有の行の部品は変えず、ここで枠だけ上書きする）
           : playful ? <div className="flex flex-col gap-2 empty:hidden [&_[data-cs-row]]:border-2 [&_[data-cs-row]]:border-[#212121]">{others}</div> : others}
         {ops.pendingSeats.map((seat, i) => (
           <div key={`s${i}`} className="flex min-h-[48px] items-center rounded-2xl border border-dashed border-[#9DB3A8] px-3 text-[15px]" style={{ color: muted }}>

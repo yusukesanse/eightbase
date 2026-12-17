@@ -127,7 +127,7 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
   reportLabel?: string;
   /** 決勝の画面: 申告のボタンを金にする */
   gold?: boolean;
-  /** 主ボタン（申告）に足す見た目。既定は今のまま（ポーカーの新しい画面だけ渡す） */
+  /** 主ボタン（申告）に足す見た目。既定は今のまま（遊び心のある見た目の種目だけ渡す） */
   mainClass?: string;
   onInput: () => void;
   /** 値を添えない「来ていた」申請（追加勝負の値を出さずに欠席にされた人） */
