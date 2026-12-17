@@ -147,16 +147,56 @@ const M: Record<string, unknown> = {
 M.advance = M.one;
 const M_NEXT: Record<string, unknown> = { advance: mev({ ...mStart, ...mDoneQ, sa: mSa(SA.map((n) => p(n))), sb: mSb(SB.map((n) => p(n))) }) };
 
+// ビリヤード（&game=billiards）: 8人。準々決勝4試合 → 準決勝2試合 → 3位決定戦 → 決勝。1対1・勝った人を申告（点数なし。確定すると内部で勝者 1・敗者 0）
+const bp = (name: string, rank: number | null = null, over: Record<string, unknown> = {}) => p(name, rank == null ? null : rank === 1 ? 1 : 0, rank, { claimed: false, ...over });
+const bm = (matchId: string, label: string, players: unknown[], over: Record<string, unknown> = {}) => m(matchId, label, players, { advanceCount: 1, myClaim: null, loserAdvances: false, ...over });
+const bDone = (matchId: string, label: string, win: string, lose: string, over: Record<string, unknown> = {}) => bm(matchId, label, [bp(win, 1), bp(lose, 2)], { status: "completed", ...over });
+const BN = [["山田 太郎", "田中"], ["佐藤", "高橋"], ["渡辺", "中村"], ["加藤", "伊藤 健太郎左衛門"]];
+const bq0 = BN.map((names, i) => bm(`q${i + 1}`, `準々決勝${"ABCD"[i]}卓`, names.map((n) => bp(n))));
+const bq1 = (players: unknown[], over = {}) => [bm("q1", "準々決勝A卓", players, over), ...bq0.slice(1)];
+const bqDone = BN.map(([win, lose], i) => bDone(`q${i + 1}`, `準々決勝${"ABCD"[i]}卓`, win, lose));
+const bSeats = (a: string, b: string, who: string) => [`${a} ${who}`, `${b} ${who}`];
+const semi = { loserAdvances: true };
+const bs5 = bm("s5", "準決勝A卓", [], { ...semi, pendingSeats: bSeats("準々決勝A卓", "準々決勝B卓", "勝者") });
+const bs6 = bm("s6", "準決勝B卓", [], { ...semi, pendingSeats: bSeats("準々決勝C卓", "準々決勝D卓", "勝者") });
+const bt = bm("t", "3位決定戦", [], { pendingSeats: bSeats("準決勝A卓", "準決勝B卓", "敗者") });
+const bf = bm("f", "決勝卓", [], { pendingSeats: bSeats("準決勝A卓", "準決勝B卓", "勝者") });
+const bs5Go = bm("s5", "準決勝A卓", [bp("山田 太郎"), bp("佐藤")], semi);
+const bs6Go = bm("s6", "準決勝B卓", [bp("渡辺"), bp("加藤")], semi);
+const bs5Won = bDone("s5", "準決勝A卓", "山田 太郎", "佐藤", semi);
+const bs6Done = bDone("s6", "準決勝B卓", "渡辺", "加藤", semi);
+const bev = (q: unknown[], a: unknown, b: unknown, t: unknown, f: unknown, over = {}) => ({ ...ev(null, null, null), name: "ビリヤードチャンピオンシップ", eventDate: "2026-12-18", capacity: 8, confirmedCount: 8,
+  rounds: [{ type: "prelim", label: "準々決勝", advanceCount: 1, matches: q }, { type: "prelim", label: "準決勝", advanceCount: 1, matches: [a, b] },
+    { type: "third", label: "3位決定戦", advanceCount: 1, matches: [t] }, { type: "final", label: "決勝", advanceCount: 1, matches: [f] }], ...over });
+const BL: Record<string, unknown> = {
+  start: bev(bq0, bs5, bs6, bt, bf),
+  // 片方だけ申告（自分が申告ずみ・相手待ち）
+  one: bev(bq1([bp("山田 太郎", null, { claimed: true }), bp("田中")], { myClaim: "me" }), bs5, bs6, bt, bf),
+  // 2人の申告が違う
+  mismatch: bev(bq1([bp("山田 太郎", null, { claimed: true }), bp("田中", null, { claimed: true })], { status: "disputed", myClaim: "me" }), bs5, bs6, bt, bf),
+  absent: bev(bq1([bp("山田 太郎", null, { absent: true }), bp("田中")]), bs5, bs6, bt, bf),
+  mid: bev(bqDone, bs5Go, bs6Go, bt, bf),
+  // 決勝の相手待ち（準決勝に勝った。もう片方の準決勝がまだ）
+  final: bev(bqDone, bs5Won, bm("s6", "準決勝B卓", [bp("渡辺", null, { claimed: true }), bp("加藤")], semi),
+    bm("t", "3位決定戦", [bp("佐藤")], { pendingSeats: ["準決勝B卓 敗者"] }), bm("f", "決勝卓", [bp("山田 太郎")], { pendingSeats: ["準決勝B卓 勝者"] })),
+  finalgo: bev(bqDone, bs5Won, bs6Done, bm("t", "3位決定戦", [bp("佐藤"), bp("加藤")]), bm("f", "決勝卓", [bp("山田 太郎"), bp("渡辺")])),
+  // 準決勝で負けて3位決定戦へ
+  third: bev(bqDone, bDone("s5", "準決勝A卓", "佐藤", "山田 太郎", semi), bs6Done, bm("t", "3位決定戦", [bp("山田 太郎"), bp("加藤")]), bm("f", "決勝卓", [bp("佐藤"), bp("渡辺")])),
+  done: bev(bqDone, bs5Won, bs6Done, bDone("t", "3位決定戦", "佐藤", "加藤"), bDone("f", "決勝卓", "山田 太郎", "渡辺"), dPodium("山田 太郎", "渡辺", "佐藤")),
+  lost: bev([bDone("q1", "準々決勝A卓", "田中", "山田 太郎"), ...bqDone.slice(1)], bDone("s5", "準決勝A卓", "田中", "佐藤", semi), bs6Done,
+    bDone("t", "3位決定戦", "佐藤", "加藤"), bDone("f", "決勝卓", "渡辺", "田中"), dPodium("渡辺", "田中", "佐藤")),
+};
+
 export default function Page() {
   // 本番では出さない（develop 専用の検証ツールと同じガード）
   if (isProduction()) notFound();
-  const [game, setGame] = useState<"poker" | "darts" | "mahjong" | null>(null);
+  const [game, setGame] = useState<"poker" | "darts" | "mahjong" | "billiards" | null>(null);
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     const key = q.get("s") ?? "start";
     const g = q.get("game");
-    const game = g === "darts" || g === "mahjong" ? g : "poker";
-    const [first, next] = game === "darts" ? [D, D_NEXT] : game === "mahjong" ? [M, M_NEXT] : [S, NEXT];
+    const game = g === "darts" || g === "mahjong" || g === "billiards" ? g : "poker";
+    const [first, next] = game === "darts" ? [D, D_NEXT] : game === "mahjong" ? [M, M_NEXT] : game === "billiards" ? [BL, {} as Record<string, unknown>] : [S, NEXT];
     const api = `/api/${game}/cs`;
     let gets = 0;
     const originalFetch = window.fetch;
