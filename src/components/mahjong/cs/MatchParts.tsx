@@ -115,7 +115,7 @@ export function AbsentConfirmSheet({ target, busy, onClose, onConfirm }: {
  * 卓の案内と操作（欠席になっている本人への案内・「来ていた」申請・承認待ち・合計が合わない・着順の重なり・申告のボタン・デモの自動入力）。
  * reportLabel: まだ申告していない人のボタンの文言（新しい画面は「チップを入れる」「点数を入れる」）。
  */
-export function MatchActions({ ops, match, rules, mine = false, hideReport = false, demo, busy = false, reportLabel = "結果を申告", gold = false, onInput, onRedoRequest }: {
+export function MatchActions({ ops, match, rules, mine = false, hideReport = false, demo, busy = false, reportLabel = "結果を申告", gold = false, mainClass, onInput, onRedoRequest }: {
   ops: MatchOps;
   match: PubCsMatch;
   rules: GameCsRules;
@@ -127,12 +127,15 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
   reportLabel?: string;
   /** 決勝の画面: 申告のボタンを金にする */
   gold?: boolean;
+  /** 主ボタン（申告）に足す見た目。既定は今のまま（ポーカーの新しい画面だけ渡す） */
+  mainClass?: string;
   onInput: () => void;
   /** 値を添えない「来ていた」申請（追加勝負の値を出さずに欠席にされた人） */
   onRedoRequest?: () => void | Promise<void>;
 }) {
   const [redoAsk, setRedoAsk] = useState(false);
   const w = useContext(CsWordsContext);
+  const main = mainClass ? `mt-3 ${mainClass}` : "mt-3";
   const { done, pendingSeats, waitingRedo, canReport, iAmIn, tiebreak, winner, redo, absentPick, meAbsent, redoNoValue, pickRank, disputed } = ops;
   return (
     <>
@@ -142,7 +145,7 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
             {redo ? w("あなたは欠席になっています。来ていた場合は申請してください。同卓の人が承認すると結果を決め直します")
               : "あなたは欠席になっています。結果を申告すると欠席が外れます"}
           </p>
-          <Button variant="primary" className="mt-3" disabled={busy} onClick={redoNoValue ? () => setRedoAsk(true) : onInput}>
+          <Button variant="primary" className={main} disabled={busy} onClick={redoNoValue ? () => setRedoAsk(true) : onInput}>
             {redo ? "来ていたことを申請する" : winner ? "勝敗を申告" : "結果を申告"}
           </Button>
         </>
@@ -198,7 +201,7 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
                 {pickRank ? "着順を選びました・同点の相手待ち" : `${rules.tiebreakLabel}申告済み・相手待ち`}
               </p>
             )}
-            <Button variant={gold ? "pay" : "primary"} onClick={onInput} className="mt-3">
+            <Button variant={gold ? "pay" : "primary"} onClick={onInput} className={main}>
               {tiebreak
                 ? match.tiebreakSubmitted ? "申告を修正" : pickRank ? "着順を選ぶ" : `${rules.tiebreakLabel}を申告`
                 : match.players.find((p) => p.isMe)?.points != null ? "申告を修正" : reportLabel}

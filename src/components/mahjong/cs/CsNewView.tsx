@@ -4,10 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Avatar } from "@/components/ui/LineContact";
 import { Button } from "@/components/ui/eb";
 import type { CsGame, GameCsRules } from "@/lib/gameCsRules";
-import { buildCsSchedule, type CsSchedule, type CsScheduleItem } from "@/lib/csSchedule";
+import { CS_PLAYFUL_GAMES, buildCsSchedule, type CsSchedule, type CsScheduleItem } from "@/lib/csSchedule";
 import { advanceText, byRank, isDone, matchOps, nextRoundOf, passCountOf, podiumSlots, type MatchOps } from "./matchOps";
 import { AbsentConfirmSheet, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints } from "./MatchParts";
-import { FINAL_BG, FINAL_GOLD, GAME_COLOR, GOLD_ON_DARK, GameMark, Laurel, Trophy } from "./CsArt";
+import { CsMascot, FINAL_BG, FINAL_GOLD, GAME_COLOR, GOLD_ON_DARK, GameMark, Laurel, PLAY_INK, PLAY_LIME, Trophy } from "./CsArt";
 import type { PubCsEvent, PubCsMatch, PubCsPlayer, PubCsRound } from "./types";
 
 /**
@@ -45,6 +45,30 @@ type Entry = { match: PubCsMatch; round: PubCsRound; next: PubCsRound | undefine
 const INK = "#17231D";
 const MUTED = "#54645C";
 const serif = { fontFamily: "'Noto Serif JP', serif" };
+/**
+ * 遊び心のある見た目（墨と黄緑・キャラクター）にするか。対象の種目は CS_PLAYFUL_GAMES だけで決める（ここ以外に種目名を書かない）。
+ * 変えるのは見た目だけ（操作・文言・申告シートは種目共通のまま）。
+ */
+const isPlayful = (game: CsGame) => CS_PLAYFUL_GAMES.includes(game);
+/** 英字と数字（globals.css で英数字だけ読み込む） */
+const unbounded = { fontFamily: "'Unbounded', sans-serif" };
+/** 主ボタン: 黄緑地・墨の文字・墨2px・丸形（eb/Button の色を上書きする） */
+const PLAY_BTN = "!rounded-full border-2 border-[#212121] !bg-[#d9ff00] !text-[#212121]";
+/** 黄緑の帯の中の主ボタン: 地と同じ黄緑だと目立たないので、墨地に白文字 */
+const PLAY_BTN_ON_LIME = "!rounded-full !bg-[#212121] !text-white";
+
+/**
+ * 自分の枠の上の吹き出し（遊び心のある見た目だけ）。申告のボタンが出るときにだけ出す。
+ * 同点の文言を先に見る（決勝でも同点なら同点の文言）。決勝は残りが自分だけでも「勝てば優勝！」。
+ */
+function bubbleText(ops: MatchOps, match: PubCsMatch, waiting: PubCsPlayer[]) {
+  const me = ops.me;
+  if (!me || ops.done || me.absent || !ops.canReport) return null;
+  if (ops.tiebreak) return match.tiebreakMine && !match.tiebreakSubmitted ? "もう1回だけ勝負！" : null;
+  if (ops.reported(me)) return null;
+  if (ops.final) return "勝てば優勝！";
+  return waiting.length === 1 && waiting[0].isMe ? "あとはあなただけ！" : "終わったら入れてね";
+}
 
 export function CsNewView(props: CsNewViewProps) {
   const { event, game, rules, demo, busy, myMatchId } = props;
@@ -59,6 +83,7 @@ export function CsNewView(props: CsNewViewProps) {
   const running = event.status === "running";
   const opsOf = (e: Entry) => matchOps({ match: e.match, round: e.round, next: e.next, manual: true, rules, running, own: e.match.matchId === myMatchId });
   const open = openId == null ? undefined : entries.find((e) => e.match.matchId === openId);
+  const playful = isPlayful(game);
 
   // 見ていた試合が無くなったら（組み直し）大会へ戻す
   useEffect(() => { if (openId != null && !open) setOpenId(null); }, [openId, open]);
@@ -82,8 +107,8 @@ export function CsNewView(props: CsNewViewProps) {
   const nextMine = open && mine && mine !== open && isDone(open.match) && !isDone(mine.match) ? mine : undefined;
   // 自分の次の試合があるときは、戻った先は先頭（「あなたの卓」が見える位置）
   const back = () => { backTo.current = fromTile.current && !nextMine ? openId : null; setOpenId(null); };
-  const actions = (e: Entry, ops: MatchOps, gold = false) => (
-    <MatchActions ops={ops} match={e.match} rules={rules} mine={e.match.matchId === myMatchId} demo={demo} busy={busy} reportLabel={reportLabel} gold={gold}
+  const actions = (e: Entry, ops: MatchOps, gold = false, onLime = false) => (
+    <MatchActions ops={ops} match={e.match} rules={rules} mine={e.match.matchId === myMatchId} demo={demo} busy={busy} reportLabel={reportLabel} gold={gold} mainClass={playful ? (onLime ? PLAY_BTN_ON_LIME : PLAY_BTN) : undefined}
       onInput={() => props.onInput(e.match)} onRedoRequest={() => props.onRedoRequest(e.match)} />
   );
 
@@ -108,20 +133,20 @@ export function CsNewView(props: CsNewViewProps) {
             <p className="-mt-2 text-[15px]" style={{ color: MUTED }}>S＝シード（予選免除）</p>
           )}
           {props.notices}
-          <div role="tablist" aria-label="見るもの" className="flex gap-1 rounded-2xl bg-[#DEE7E2] p-1">
+          <div role="tablist" aria-label="見るもの" className={playful ? "flex gap-1 rounded-full border-2 border-[#212121] bg-white p-1" : "flex gap-1 rounded-2xl bg-[#DEE7E2] p-1"}>
             {([["bracket", "トーナメント表"], ["players", `選手 ${countPlayers(entries)}`]] as const).map(([key, label]) => (
               <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
-                className="h-12 min-w-0 flex-1 rounded-xl text-[16px] font-bold max-[360px]:text-[15px]"
-                style={tab === key ? { background: "#fff", color: INK } : { color: MUTED }}>
+                className={`h-12 min-w-0 flex-1 text-[16px] font-bold max-[360px]:text-[15px] ${playful ? "rounded-full" : "rounded-xl"}`}
+                style={tab === key ? (playful ? { background: PLAY_INK, color: "#fff" } : { background: "#fff", color: INK }) : { color: MUTED }}>
                 {label}
               </button>
             ))}
           </div>
           <YourCard entries={entries} mine={mine} ops={mine ? opsOf(mine) : undefined} schedule={schedule} rules={rules} finished={props.finished}
-            hasPlace={props.myPlace != null} actions={mine ? actions(mine, opsOf(mine)) : null} onOpen={(id) => openMatch(id)} />
+            hasPlace={props.myPlace != null} actions={mine ? actions(mine, opsOf(mine), false, true) : null} onOpen={(id) => openMatch(id)} />
           {tab === "bracket"
             ? <Bracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} opsOf={opsOf} onOpen={(id) => openMatch(id, true)} />
-            : <Players entries={entries} />}
+            : <Players entries={entries} playful={playful} />}
         </>
       )}
     </div>
@@ -183,21 +208,30 @@ function YourCard({ entries, mine, ops, schedule, rules, finished, hasPlace, act
     : before === 0 ? (item.no === 1 ? "最初の試合です" : "次の試合です") : `前に${before}試合あります`;
   // 来ていない人がいて自分が欠席にできるときは、試合の画面でできることを知らせる（欠席の操作は選手の行にある）
   const canMarkSomeone = match.players.some((p) => ops.absentAction(p) === "mark");
+  const playful = isPlayful(rules.game);
+  const subColor = playful ? PLAY_INK : "#5E4A14";
+  // 帯の上の小さな英字（遊び心のある見た目だけ）: 始まる前・対戦中／決勝待ち。それ以外の状態では出さない
+  const waitingFinal = !ops.done && item.final && ops.pendingSeats.length > 0;
+  const kicker = !playful || ops.done || ops.tiebreak ? null : ops.pendingSeats.length > 0 ? (waitingFinal ? "NEXT: FINAL" : null) : "YOUR MATCH";
   return (
-    <section aria-label="あなたの卓" className="rounded-[18px] border-2 px-[14px] py-3" style={{ background: "#FBF0D2", borderColor: FINAL_GOLD }}>
+    <section aria-label="あなたの卓" className="rounded-[18px] border-2 px-[14px] py-3"
+      style={playful ? { background: PLAY_LIME, borderColor: PLAY_INK } : { background: "#FBF0D2", borderColor: FINAL_GOLD }}>
       <div className="flex items-center gap-3">
         <span className="flex h-14 min-w-[64px] shrink-0 items-center justify-center rounded-[14px] px-2 text-[20px] font-bold"
           style={item.final ? { background: FINAL_BG, color: GOLD_ON_DARK, border: `3px solid ${FINAL_GOLD}` } : { background: GAME_COLOR[rules.game], color: "#fff" }}>
           {item.final ? "決勝" : `第${item.no}`}
         </span>
         <div className="min-w-0 flex-1">
+          {kicker && <p className="text-[10px] font-bold leading-tight" style={{ ...unbounded, color: PLAY_INK }}>{kicker}</p>}
           <p className="break-words text-[18px] font-bold leading-snug" style={{ color: INK }}>あなたは{item.title}</p>
-          <p className="text-[15px]" style={{ color: "#5E4A14" }}>{sub}</p>
+          <p className="text-[15px]" style={{ color: subColor }}>{sub}</p>
         </div>
+        {playful && waitingFinal && <CsMascot size={56} />}
       </div>
-      {actions}
-      {canMarkSomeone && <p className="mt-3 text-[15px]" style={{ color: "#5E4A14" }}>来ていない人がいるときは、「試合をひらく」から欠席にできます。</p>}
-      <Button variant="ghost" className="mt-3" onClick={() => onOpen(match.matchId)}>試合をひらく</Button>
+      {/* 黄緑の帯の上では、案内文（緑・灰・珊瑚）が読みにくいので墨にそろえる */}
+      {playful ? <div className="[&_p]:!text-[#212121]">{actions}</div> : actions}
+      {canMarkSomeone && <p className="mt-3 text-[15px]" style={{ color: subColor }}>来ていない人がいるときは、「試合をひらく」から欠席にできます。</p>}
+      <Button variant="ghost" className={playful ? "mt-3 !rounded-full !border-2 !border-[#212121] !bg-white !text-[#212121]" : "mt-3"} onClick={() => onOpen(match.matchId)}>試合をひらく</Button>
     </section>
   );
 }
@@ -207,6 +241,7 @@ function Bracket({ entries, event, schedule, game, rules, opsOf, onOpen }: {
   opsOf: (e: Entry) => MatchOps; onOpen: (id: string) => void;
 }) {
   const nextId = nextMatchId(entries, rules);
+  const playful = isPlayful(game);
   return (
     <div className="relative flex flex-col gap-3">
       <div aria-hidden="true" className="absolute bottom-8 left-[14.5px] top-12 w-[3px] bg-[#C3D0CA]" />
@@ -230,7 +265,7 @@ function Bracket({ entries, event, schedule, game, rules, opsOf, onOpen }: {
                 <div key={e.match.matchId} id={`cs-match-${e.match.matchId}`} className="relative flex items-start gap-3">
                   <span aria-hidden="true" className="relative mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 text-[16px] font-bold"
                     style={ops.done ? { background: "#1F7A4D", borderColor: "#1F7A4D", color: "#fff" }
-                      : current ? { background: "#F0C75E", borderColor: "#B8891F", color: INK } : { background: "#fff", borderColor: "#9DB3A8", color: MUTED }}>
+                      : current ? (playful ? { background: PLAY_LIME, borderColor: PLAY_INK, color: PLAY_INK } : { background: "#F0C75E", borderColor: "#B8891F", color: INK }) : { background: "#fff", borderColor: "#9DB3A8", color: MUTED }}>
                     {ops.done ? "✓" : e.item.no}
                   </span>
                   <MatchTile entry={e} ops={ops} status={status} schedule={schedule} game={game} onOpen={() => onOpen(e.match.matchId)} />
@@ -252,10 +287,11 @@ function MatchTile({ entry, ops, status, schedule, game, onOpen }: {
   const final = item.final;
   const players = ops.done ? byRank(match.players) : match.players;
   const dark = final;
+  const playful = isPlayful(game);
   return (
     <button type="button" onClick={onOpen} aria-label={`${item.title}（${status}）をひらく`}
       className="min-w-0 flex-1 overflow-hidden rounded-[18px] pb-2 text-left shadow-[0_4px_10px_rgba(11,35,24,.14)]"
-      style={{ background: dark ? FINAL_BG : "#fff", border: final || ops.iAmIn ? `3px solid ${FINAL_GOLD}` : "1.5px solid #14181A" }}>
+      style={{ background: dark ? FINAL_BG : "#fff", border: final || (ops.iAmIn && !playful) ? `3px solid ${FINAL_GOLD}` : playful ? `${ops.iAmIn ? 3 : 2}px solid ${PLAY_INK}` : "1.5px solid #14181A" }}>
       {final ? (
         <span className="flex items-center gap-3 px-3 pb-2 pt-3">
           <Laurel size={60}><Trophy size={26} /></Laurel>
@@ -273,7 +309,7 @@ function MatchTile({ entry, ops, status, schedule, game, onOpen }: {
       <span className={`grid gap-x-1 gap-y-0.5 px-1.5 pt-1.5 ${ops.done ? "grid-cols-1" : "grid-cols-1 min-[360px]:grid-cols-2"}`}>
         {players.map((p, i) => {
           const advanced = ops.done && !p.absent && p.rank != null && p.rank <= ops.passCount;
-          const tint = advanced ? "#DDEFE5" : p.isMe ? "#FBF0D2" : undefined;
+          const tint = playful && p.isMe ? PLAY_LIME : advanced ? "#DDEFE5" : p.isMe ? "#FBF0D2" : undefined;
           const color = tint ? INK : dark ? "#E9E4D8" : INK;
           return (
             <span key={i} className="flex h-9 min-w-0 items-center gap-1.5 rounded-[10px] px-1.5" style={{ background: tint }}>
@@ -299,7 +335,7 @@ function MatchTile({ entry, ops, status, schedule, game, onOpen }: {
 }
 
 /** 選手の一覧: 勝ち残り／ここまで。名前・今いる試合・順位（選手ごとの詳細画面は作らない）。 */
-function Players({ entries }: { entries: Entry[] }) {
+function Players({ entries, playful }: { entries: Entry[]; playful: boolean }) {
   // 同じ人は最後に出てくる試合で見る（勝ち上がると次の試合の席に入る）
   const last = new Map<string | PubCsPlayer, { p: PubCsPlayer; e: Entry }>();
   for (const e of entries) for (const p of e.match.players) last.set(playerKey(p), { p, e });
@@ -312,11 +348,11 @@ function Players({ entries }: { entries: Entry[] }) {
     <section aria-label={label} className="flex flex-col gap-2">
       <h3 className="text-[18px] font-bold" style={{ color: INK }}>{label} <span className="text-[14px] font-normal" style={{ color: MUTED }}>{rows.length}人</span></h3>
       {rows.map((row, i) => (
-        <div key={i} className="flex min-h-[56px] items-center gap-3 rounded-2xl border border-[color:var(--eb-line)] px-3 py-2"
-          style={{ background: row.p.isMe ? "#FBF0D2" : "#fff" }}>
+        <div key={i} className={`flex min-h-[56px] items-center gap-3 rounded-2xl px-3 py-2 ${playful ? "border-2 border-[#212121]" : "border border-[color:var(--eb-line)]"}`}
+          style={{ background: row.p.isMe ? (playful ? PLAY_LIME : "#FBF0D2") : "#fff" }}>
           <Avatar src={row.p.pictureUrl} name={row.p.displayName} size={36} />
           <span className="min-w-0 flex-1 truncate text-[16px] font-bold" style={{ color: INK }}>
-            {row.p.displayName}{row.p.isMe && <span className="ml-1.5 text-[13px] text-[color:var(--eb-gold-text)]">あなた</span>}
+            {row.p.displayName}{row.p.isMe && <span className={`ml-1.5 text-[13px] ${playful ? "text-[#212121]" : "text-[color:var(--eb-gold-text)]"}`}>あなた</span>}
           </span>
           <span className="shrink-0 text-[15px]" style={{ color: MUTED }}>{text(row)}</span>
         </div>
@@ -336,18 +372,21 @@ function Champion({ event, rules, podium, places, myPlace }: CsNewViewProps) {
   const slots = podiumSlots(event.champion, podium, places);
   if (!slots) return null;
   const { winner, minor, firstPoints } = slots;
+  const playful = isPlayful(rules.game);
   return (
     <>
       {myPlace != null && (
-        <section aria-label="あなたの結果" className="rounded-[18px] border-2 px-4 py-3 text-center" style={{ background: "#FBF0D2", borderColor: FINAL_GOLD }}>
+        <section aria-label="あなたの結果" className="rounded-[18px] border-2 px-4 py-3 text-center"
+          style={playful ? { background: "#fff", borderColor: PLAY_INK } : { background: "#FBF0D2", borderColor: FINAL_GOLD }}>
           <p className="text-[20px] font-bold" style={{ color: INK }}>{myPlace === 1 ? "優勝おめでとうございます" : `${myPlace}位でした`}</p>
-          <p className="mt-1 text-[15px]" style={{ color: "#5E4A14" }}>{myPlace === 1 ? "あなたが優勝です。" : "入賞おめでとうございます。"}</p>
+          <p className="mt-1 text-[15px]" style={{ color: playful ? PLAY_INK : "#5E4A14" }}>{myPlace === 1 ? "あなたが優勝です。" : "入賞おめでとうございます。"}</p>
         </section>
       )}
       <section aria-label="表彰台" className="flex flex-col gap-3">
-        <div className="relative flex flex-col items-center overflow-hidden rounded-[22px] px-4 pb-6 pt-6 text-center" style={{ background: `radial-gradient(circle at 50% 30%, #3A332A 0%, ${FINAL_BG} 70%)` }}>
+        <div className="relative flex flex-col items-center overflow-hidden rounded-[22px] px-4 pb-6 pt-6 text-center" style={{ background: playful ? "#F4F4F4" : `radial-gradient(circle at 50% 30%, #3A332A 0%, ${FINAL_BG} 70%)` }}>
           {/* 飾り（種目の印を散らす。読み上げない） */}
-          {[["8%", "10%", 30, -18], ["84%", "14%", 26, 14], ["12%", "46%", 24, 10], ["86%", "50%", 32, -8]].map(([left, top, size, deg], i) => (
+          {[["8%", "10%", 30, -18], ["84%", "14%", 26, 14], ["12%", "46%", 24, 10], ["86%", "50%", 32, -8]].slice(0, playful ? 2 : 4).map(([left, top, size, deg], i) => (
+            // 遊び心のある見た目では、下の2つはキャラクターと重なるので出さない
             <span key={i} aria-hidden="true" className="absolute opacity-90" style={{ left, top, transform: `translate(-50%, 0) rotate(${deg}deg)` }}>
               <GameMark game={rules.game} size={size as number} />
             </span>
@@ -355,10 +394,19 @@ function Champion({ event, rules, podium, places, myPlace }: CsNewViewProps) {
           <Laurel size={132}>
             <Avatar src={winner.pictureUrl} name={winner.displayName} size={76} style={{ boxShadow: `0 0 0 3px ${MEDAL[1]}`, background: "#fff" }} />
           </Laurel>
-          <div className="mt-1 text-[44px] font-black leading-tight" style={{ ...serif, color: "#F0C75E" }}>優勝</div>
-          <div className="mt-1 max-w-full break-words text-[22px] font-bold text-white">{winner.displayName}</div>
+          {playful ? (
+            // ポーカー: 墨の文字に黄緑のマーカー、左右に傾いたキャラクター（カップと月桂冠は金のまま）
+            <div className="mt-1 flex items-end justify-center gap-3">
+              <CsMascot size={64} smile rotate={-18} />
+              <span className="px-2 text-[44px] font-black leading-tight" style={{ ...serif, color: PLAY_INK, background: `linear-gradient(transparent 62%, ${PLAY_LIME} 62%, ${PLAY_LIME} 92%, transparent 92%)` }}>優勝</span>
+              <CsMascot size={64} rotate={14} />
+            </div>
+          ) : (
+            <div className="mt-1 text-[44px] font-black leading-tight" style={{ ...serif, color: "#F0C75E" }}>優勝</div>
+          )}
+          <div className={`mt-1 max-w-full break-words text-[22px] font-bold ${playful ? "" : "text-white"}`} style={playful ? { color: PLAY_INK } : undefined}>{winner.displayName}</div>
           {firstPoints != null && (
-            <div className="text-[15px] tabular-nums" style={{ color: GOLD_ON_DARK }}>決勝 {fmtPoints(firstPoints)}{rules.unit}</div>
+            <div className="text-[15px] tabular-nums" style={{ color: playful ? PLAY_INK : GOLD_ON_DARK }}>決勝 {fmtPoints(firstPoints)}{rules.unit}</div>
           )}
         </div>
         {/* 欠席などで2位・3位が空いたときも枠は残し、「該当なし」と出す（2人の決勝で3位の枠は作らない） */}
@@ -442,6 +490,10 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
   );
   // 確定前は、自分の行を金の枠にして、案内と申告のボタンをその中に出す
   const mine = !ops.done ? rows.find((x) => x.p.isMe) : undefined;
+  const playful = isPlayful(game);
+  const bubble = playful && mine ? bubbleText(ops, match, waiting) : null;
+  const heading = <h3 className="text-[18px] font-bold" style={{ color: ink }}>この試合の{seats}人</h3>;
+  const others = rows.filter((x) => x !== mine).map(row);
   return (
     <section aria-label="試合" className={`flex min-w-0 flex-col gap-4 ${final ? "-mx-4 px-4 pb-6 pt-2" : ""}`}
       style={final ? { background: `linear-gradient(180deg, #2A251E 0%, ${FINAL_BG} 100%)` } : undefined}>
@@ -457,11 +509,11 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
           </p>
         </div>
         <span className="shrink-0 rounded-full px-3 py-1.5 text-[14px] font-bold"
-          style={ops.done ? { background: "#DDEFE5", color: "#1F7A4D" } : ops.tiebreak ? { background: "#FBF0D2", color: "#5E4A14" } : { background: "#DEE7E2", color: INK }}>{status}</span>
+          style={ops.done ? { background: "#DDEFE5", color: "#1F7A4D" } : ops.tiebreak ? (playful ? { background: PLAY_LIME, color: PLAY_INK } : { background: "#FBF0D2", color: "#5E4A14" }) : { background: "#DEE7E2", color: INK }}>{status}</span>
       </header>
-      {nextMine && <Button variant="primary" className="!whitespace-normal" onClick={nextMine.onOpen}>あなたの次の試合（{nextMine.title}）をひらく</Button>}
+      {nextMine && <Button variant="primary" className={playful ? `!whitespace-normal ${PLAY_BTN}` : "!whitespace-normal"} onClick={nextMine.onOpen}>あなたの次の試合（{nextMine.title}）をひらく</Button>}
       {final ? <div className="overflow-hidden rounded-[24px] bg-white empty:hidden">{notices}</div> : notices}
-      <div className="rounded-[26px] p-2 shadow-[0_6px_14px_rgba(11,35,24,.2)]" style={{ background: final ? "#8A6A12" : "#3B1119" }}>
+      <div className="rounded-[26px] p-2 shadow-[0_6px_14px_rgba(11,35,24,.2)]" style={{ background: final ? "#8A6A12" : playful ? PLAY_INK : "#3B1119" }}>
         <div className="rounded-[19px] border border-white/25 px-4 py-4 text-white" style={{ background: final ? FINAL_BG : GAME_COLOR[game] }}>
           <div className="flex items-center gap-3">
             <BandArt game={game} final={final} />
@@ -476,7 +528,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
                 <>
                   <p className="flex flex-wrap items-baseline gap-x-2">
                     <span className="text-[16px] font-bold">{ops.tiebreak ? rules.tiebreakLabel : "申告ずみ"}</span>
-                    <span className="text-[34px] font-bold leading-none tabular-nums">{reported}/{total}</span>
+                    <span className={`font-bold leading-none tabular-nums ${playful ? "text-[26px]" : "text-[34px]"}`} style={playful ? unbounded : undefined}>{reported}/{total}</span>
                   </p>
                   <span aria-hidden="true" className="mt-2 flex gap-1">
                     {Array.from({ length: total }, (_, i) => (
@@ -496,14 +548,24 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
         <p className="text-[15px]" style={{ color: muted }}>席はサイコロで決めます。</p>
       )}
       <div className="flex flex-col gap-2">
-        <h3 className="text-[18px] font-bold" style={{ color: ink }}>この試合の{seats}人</h3>
+        {bubble ? (
+          // 吹き出しとキャラクターは見出しの行に流し込む（狭い幅では下の行へ逃げる。文字やボタンに重ねない）
+          <div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1">
+            {heading}
+            <div className="ml-auto flex min-w-0 items-center gap-1.5">
+              <p className="min-w-0 rounded-full border-2 border-[#212121] bg-white px-3 py-1 text-[13px] font-bold text-[#212121]">{bubble}</p>
+              {/* 決勝は地が濃いので、黄緑の丸にのせる */}
+              <span aria-hidden="true" className={final ? "flex shrink-0 rounded-full bg-[#d9ff00] px-2.5 py-1.5" : "flex shrink-0"}><CsMascot size={final ? 34 : 40} /></span>
+            </div>
+          </div>
+        ) : heading}
         {mine && (
-          <div className="rounded-[20px] border-2 px-4 pb-4 pt-3" style={{ background: "#FBF0D2", borderColor: FINAL_GOLD }}>
+          <div className="rounded-[20px] border-2 px-4 pb-4 pt-3" style={playful ? { background: "#fff", borderColor: PLAY_INK, borderWidth: 3 } : { background: "#FBF0D2", borderColor: FINAL_GOLD }}>
             <div data-cs-row data-advanced="false" className="flex items-center gap-3">
-              <Avatar src={mine.p.pictureUrl} name={mine.p.displayName} size={44} style={{ boxShadow: `0 0 0 2px ${FINAL_GOLD}`, background: "#fff" }} />
+              <Avatar src={mine.p.pictureUrl} name={mine.p.displayName} size={44} style={{ boxShadow: `0 0 0 2px ${playful ? PLAY_INK : FINAL_GOLD}`, background: "#fff" }} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[17px] font-bold" style={{ color: INK }}>{mine.p.displayName}</div>
-                <div className="text-[14px]" style={{ color: "#5E4A14" }}>あなた{mine.p.seed ? "・シード" : ""}{mine.p.absent ? "・欠席" : !ops.tiebreak && ops.reported(mine.p) ? "・申告済み" : ""}</div>
+                <div className="text-[14px]" style={{ color: playful ? MUTED : "#5E4A14" }}>あなた{mine.p.seed ? "・シード" : ""}{mine.p.absent ? "・欠席" : !ops.tiebreak && ops.reported(mine.p) ? "・申告済み" : ""}</div>
               </div>
               {mine.p.points != null && !ops.winner && (
                 <span className="shrink-0 text-[20px] font-bold tabular-nums" style={{ color: INK }}>{fmtPoints(mine.p.points)}</span>
@@ -513,7 +575,9 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, notices, actions
           </div>
         )}
         {/* 決勝は地が濃いので、行は白い面の上に並べる（行の色が透けて読めなくなるのを防ぐ） */}
-        {final ? <div className="flex flex-col gap-2 rounded-[22px] bg-white p-2 empty:hidden">{rows.filter((x) => x !== mine).map(row)}</div> : rows.filter((x) => x !== mine).map(row)}
+        {final ? <div className="flex flex-col gap-2 rounded-[22px] bg-white p-2 empty:hidden">{others}</div>
+          // ポーカー: ほかの人の枠は墨の2px（共有の行の部品は変えず、ここで枠だけ上書きする）
+          : playful ? <div className="flex flex-col gap-2 empty:hidden [&_[data-cs-row]]:border-2 [&_[data-cs-row]]:border-[#212121]">{others}</div> : others}
         {ops.pendingSeats.map((seat, i) => (
           <div key={`s${i}`} className="flex min-h-[48px] items-center rounded-2xl border border-dashed border-[#9DB3A8] px-3 text-[15px]" style={{ color: muted }}>
             {schedule.seatText(seat).replace(/\s+(\d+位|勝者|敗者)$/, "の$1")}を待っています
