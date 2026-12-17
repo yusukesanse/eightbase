@@ -7,7 +7,7 @@ import type { CsGame } from "@/lib/gameCsRules";
 /** 新しいCS画面を使う種目。切り替えはここだけで決める（ビリヤードは対象外）。 */
 export const CS_NEW_VIEW_GAMES: readonly CsGame[] = ["poker", "darts", "mahjong"];
 /** 遊び心のある見た目（墨と黄緑・キャラクター）にする種目。使うかどうかはこの一覧だけで決める。 */
-export const CS_PLAYFUL_GAMES: readonly CsGame[] = ["poker", "darts"];
+export const CS_PLAYFUL_GAMES: readonly CsGame[] = ["poker", "darts", "mahjong"];
 
 type Table = "A" | "B";
 interface ScheduleMatch { matchId: string; label: string; pendingSeats?: string[]; place?: { table: Table; turn: number } | null }

@@ -165,7 +165,7 @@ export function Laurel({ size = 72, children }: { size?: number; children?: Reac
   );
 }
 
-/** 遊び心のある見た目（墨と黄緑。csSchedule の CS_PLAYFUL_GAMES の種目）。黄緑は「あなた」と押すボタン、今の試合の番号、「同点」の札、優勝のマーカーだけに使う。 */
+/** 遊び心のある見た目（墨と黄緑。csSchedule の CS_PLAYFUL_GAMES の種目）。黄緑は「あなた」と押すボタン、今の試合の番号、「同点」の札、自分が進む先の札（麻雀）、優勝のマーカーだけに使う。 */
 export const PLAY_INK = "#212121";
 export const PLAY_LIME = "#d9ff00";
 

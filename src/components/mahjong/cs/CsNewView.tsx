@@ -61,11 +61,12 @@ const PLAY_BTN_ON_LIME = "!rounded-full !bg-[#212121] !text-white";
 /**
  * 自分の枠の上の吹き出し（遊び心のある見た目だけ）。申告のボタンが出るときにだけ出す。
  * 同点の文言を先に見る（決勝でも同点なら同点の文言）。決勝は残りが自分だけでも「勝てば優勝！」。
+ * 同点の人が着順を選ぶ種目（麻雀。追加の勝負はしない）は「着順を選んでね」。
  */
 function bubbleText(ops: MatchOps, match: PubCsMatch, waiting: PubCsPlayer[]) {
   const me = ops.me;
   if (!me || ops.done || me.absent || !ops.canReport) return null;
-  if (ops.tiebreak) return match.tiebreakMine && !match.tiebreakSubmitted ? "もう1回だけ勝負！" : null;
+  if (ops.tiebreak) return match.tiebreakMine && !match.tiebreakSubmitted ? (ops.pickRank ? "着順を選んでね" : "もう1回だけ勝負！") : null;
   if (ops.reported(me)) return null;
   if (ops.final) return "勝てば優勝！";
   return waiting.length === 1 && waiting[0].isMe ? "あとはあなただけ！" : "終わったら入れてね";
@@ -317,9 +318,11 @@ function TableBracket({ entries, event, schedule, game, rules, tables, opsOf, on
     const dest = schedule.destOf(e.match.matchId) ?? (nearest.length === 1 ? nearest[0].item.title : e.next?.label ?? "");
     return `${ops.passCount > 1 ? `上位${ops.passCount}名` : "1位"}が${dest}へ`;
   };
-  const pill = (text: string, gold: boolean) => (
-    <span className="relative max-w-full break-words rounded-full border-[1.5px] bg-white px-3 py-1 text-center text-[14px] font-bold leading-snug"
-      style={gold ? { background: "#FBF0D2", borderColor: FINAL_GOLD, color: "#5E4A14" } : { borderColor: "#9DB3A8", color: INK }}>{text}</span>
+  // 自分が進む先: 遊び心のある見た目は黄緑の札に墨の太い線、ほかの線は薄い灰色（今の見た目は金）
+  const playful = isPlayful(game);
+  const pill = (text: string, mine: boolean) => (
+    <span className={`relative max-w-full break-words rounded-full bg-white px-3 py-1 text-center text-[14px] font-bold leading-snug ${playful && mine ? "border-2" : "border-[1.5px]"}`}
+      style={!mine ? { borderColor: "#9DB3A8", color: INK } : playful ? { background: PLAY_LIME, borderColor: PLAY_INK, color: PLAY_INK } : { background: "#FBF0D2", borderColor: FINAL_GOLD, color: "#5E4A14" }}>{text}</span>
   );
   let rowNo = 0;
   return (
@@ -363,8 +366,8 @@ function TableBracket({ entries, event, schedule, game, rules, tables, opsOf, on
               </div>
               {joined ? (
                 <div className="relative -mt-2 flex justify-center pt-3">
-                  <span aria-hidden="true" className="absolute left-1/4 right-1/4 top-0 h-[calc(50%+6px)] rounded-b-xl border-x-2 border-b-2"
-                    style={{ borderColor: mineInRow ? FINAL_GOLD : "#9DB3A8" }} />
+                  <span aria-hidden="true" className={`absolute left-1/4 right-1/4 top-0 h-[calc(50%+6px)] rounded-b-xl ${playful && mineInRow ? "border-x-[3px] border-b-[3px]" : "border-x-2 border-b-2"}`}
+                    style={{ borderColor: !playful ? (mineInRow ? FINAL_GOLD : "#9DB3A8") : mineInRow ? PLAY_INK : "#C3D0CA" }} />
                   {pill(goes[0]!, mineInRow)}
                 </div>
               ) : goes.some((text) => text != null) && (
