@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
+import { backToBracket, unfold } from "./csTestHelpers";
 
 // 利用者のCS画面（新しいデザイン）を麻雀で固定する。部品はポーカー・ダーツと共用（csNewViewPoker / csNewViewDarts）で、ここは麻雀の形と言葉を確かめる:
 // 実物の卓は A卓・B卓の2つ（左右2列・上から回の順）、「卓」と呼び「試合」に読み替えない、持ち点の申告と着順選び、申告まわりの送り方は今の画面と同じ。
@@ -195,7 +196,7 @@ describe("卓の画面", () => {
     expect(screen.getByText(/着順は持ち点から自動で決まります/)).toBeInTheDocument();
     expect(screen.getByText("卓の全員が入れた時点で確定し、そのあとは直せません。")).toBeInTheDocument();
     expectTableWords();
-    fireEvent.change(screen.getByPlaceholderText("25000"), { target: { value: "32000" } });
+    fireEvent.change(screen.getByLabelText("最終持ち点"), { target: { value: "32000" } });
     fireEvent.click(screen.getByRole("button", { name: "申告する" }));
     await waitFor(() => expect(sent()).toEqual([{ csEventId: "cs1", matchId: "a1", points: 32000, expectedStatus: "reporting" }]));
   });
@@ -210,11 +211,11 @@ describe("卓の画面", () => {
     expect(within(view).queryByText("席はサイコロで決めます。")).toBeNull();
     expect(within(view).queryByRole("button", { name: "点数を入れる" })).toBeNull();
     fireEvent.click(within(view).getByRole("button", { name: "申告を修正" }));
-    expect(screen.getByPlaceholderText("25000")).toHaveValue("1200");
+    expect(screen.getByLabelText("最終持ち点")).toHaveValue("1200");
     fireEvent.click(screen.getByRole("button", { name: "申告する" }));
     await waitFor(() => expect(sent()).toEqual([{ csEventId: "cs1", matchId: "a1", points: -1200, expectedStatus: "reporting" }]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(within(tableScreen()).getByRole("button", { name: "来ない人を欠席にする" }));
+    fireEvent.click(within(unfold(tableScreen())).getByRole("button", { name: "来ない人を欠席にする" }));
     expect(screen.getByText("来ない人さんを欠席にします。欠席の人はこの卓で最下位になります")).toBeInTheDocument();
     expectTableWords();
     expect(sent()).toHaveLength(1);
@@ -234,7 +235,7 @@ describe("卓の画面", () => {
     const view = await openMine();
     expect(within(view).getByRole("alert")).toHaveTextContent("合計が 99,000 点です。10万点になるよう入れ直してください");
     fireEvent.click(within(view).getByRole("button", { name: "申告を修正" }));
-    expect(screen.getByPlaceholderText("25000")).toHaveValue("40000");
+    expect(screen.getByLabelText("最終持ち点")).toHaveValue("40000");
     expectTableWords();
   });
 
@@ -309,7 +310,7 @@ describe("卓の画面", () => {
     expect(within(tableScreen()).getByRole("heading", { name: "準決勝A卓" })).toBeInTheDocument();
     expect(within(tableScreen()).getByText("上位2名が決勝へ")).toBeInTheDocument();
     expect(within(tableScreen()).getByRole("button", { name: "点数を入れる" })).toBeInTheDocument();
-    fireEvent.click(within(tableScreen()).getByRole("button", { name: "大会" }));
+    await backToBracket();
     expect(within(await yours()).getByText("あなたは準決勝A卓")).toBeInTheDocument();
     expectTableWords();
   });
@@ -327,8 +328,8 @@ describe("卓の画面", () => {
     expect(view.querySelector('[data-cs-art="mahjong"]')).not.toBeNull();
     fireEvent.click(within(view).getByRole("button", { name: "点数を入れる" }));
     expect(screen.getByText("決勝卓 の結果")).toBeInTheDocument();
-    expect(screen.getAllByText("決勝です。1位が優勝です。", { exact: false })).toHaveLength(2);
-    fireEvent.change(screen.getByPlaceholderText("25000"), { target: { value: "41200" } });
+    expect(screen.getAllByText("決勝です。1位が優勝です。", { exact: false })).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText("最終持ち点"), { target: { value: "41200" } });
     fireEvent.click(screen.getByRole("button", { name: "申告する" }));
     await waitFor(() => expect(sent()).toEqual([{ csEventId: "cs1", matchId: "f", points: 41200, expectedStatus: "reporting" }]));
     expectTableWords();
@@ -408,7 +409,7 @@ describe("「来ていた」申請", () => {
     expect(within(card).getByText("あなたは欠席になっています。来ていた場合は申請してください。同卓の人が承認すると結果を決め直します")).toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: /入れる|結果を申告|申告を修正/ })).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "来ていたことを申請する" }));
-    fireEvent.change(screen.getByPlaceholderText("25000"), { target: { value: "40000" } });
+    fireEvent.change(screen.getByLabelText("最終持ち点"), { target: { value: "40000" } });
     expect(screen.queryByRole("button", { name: "申告する" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
     expect(sent()).toEqual([]);
@@ -435,7 +436,7 @@ describe("「来ていた」申請", () => {
     expect(within(view).getByText("あなたは欠席になっています。結果を申告すると欠席が外れます")).toBeInTheDocument();
     expect(within(view).queryByRole("button", { name: /欠席にする|取り消す/ })).toBeNull();
     fireEvent.click(within(view).getByRole("button", { name: "結果を申告" }));
-    fireEvent.change(screen.getByPlaceholderText("25000"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("最終持ち点"), { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "申告する" }));
     await waitFor(() => expect(sent()).toEqual([{ csEventId: "cs1", matchId: "a1", points: 0, expectedStatus: "reporting" }]));
   });

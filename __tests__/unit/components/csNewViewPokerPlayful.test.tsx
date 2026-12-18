@@ -111,11 +111,14 @@ describe.each(PLAYFUL)("自分の枠の吹き出し（%s）", (game) => {
 
 describe.each(PLAYFUL)("大会の画面（%s）", (game) => {
   const n = names(game);
-  const kickers = () => ["YOUR MATCH", "NEXT: FINAL"].filter((text) => screen.queryByText(text));
+  // 帯の上の小さな文字: 始まる前・対戦中は「あなたの卓」（麻雀以外は「あなたの試合」）
+  const mineKicker = `あなたの${n.region}`;
+  const kickers = () => [mineKicker, "NEXT: FINAL"].filter((text) => screen.queryByText(text));
 
-  test("始まる前・対戦中は YOUR MATCH。自分の札は墨の3px、自分の行は黄緑", () => {
+  test("始まる前・対戦中は「あなたの卓（試合）」（英語にしない）。自分の札は墨の3px、自分の行は黄緑", () => {
     view(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木"), p("佐藤")])), "a");
-    expect(kickers()).toEqual(["YOUR MATCH"]);
+    expect(kickers()).toEqual([mineKicker]);
+    expect(screen.queryByText("YOUR MATCH")).toBeNull();
     // 試合をひらかなくても、帯の中に吹き出しとキャラクターが見える
     expect(within(screen.getByRole("region", { name: "あなたの卓" })).getByText("終わったら入れてね")).toBeInTheDocument();
     expect(mascots()).toBe(1);
@@ -196,13 +199,15 @@ describe("麻雀の A卓・B卓の並び", () => {
     expect(other.previousElementSibling).toHaveClass("border-x-2", "border-b-2");
   });
 
-  test("幅の狭い札: 自分の行は確定後も黄緑で、名前と持ち点を削らない（折り返す）。枠は墨の3px", () => {
+  test("幅の狭い札: 自分の行は確定後も黄緑で、名前は2行まで折り返し、持ち点は名前の右。枠は墨の3px", () => {
     view("mahjong", rounds(match("a1", "予選A卓", [p("田中", 38000, 1), p("自分", 27000, 2), p("鈴木", 20000, 3), p("佐藤", 15000, 4)], { status: "completed" })), undefined);
     const tile = screen.getByRole("button", { name: /^予選A卓（確定）/ });
     expect(tile).toHaveStyle({ border: "3px solid #212121" });
     const row = within(tile).getByText("自分").parentElement!;
     expect(row).toHaveStyle({ background: "#d9ff00" });
-    expect(row).toHaveClass("flex-wrap", "min-h-9");
+    expect(row).toHaveClass("min-h-9", "items-center");
+    expect(row).not.toHaveClass("flex-wrap");
+    expect(within(row).getByText("自分")).toHaveClass("line-clamp-2");
     expect(within(row).getByText("27,000")).toBeInTheDocument();
     // 勝ち抜けたほかの人は緑のまま
     expect(within(tile).getByText("田中").parentElement).toHaveStyle({ background: "#DDEFE5" });
@@ -222,7 +227,7 @@ describe("勝った人を申告する種目（ビリヤード）", () => {
     view(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中")], { advanceCount: 1, myClaim: null })), "a");
     const card = screen.getByRole("region", { name: "あなたの卓" });
     expect(card).toHaveStyle({ background: "rgb(217, 255, 0)" });
-    expect(within(card).getByText("YOUR MATCH")).toBeInTheDocument();
+    expect(within(card).getByText("あなたの試合")).toBeInTheDocument();
     expect(within(card).getByText("終わったら入れてね")).toBeInTheDocument();
     expect(card.querySelectorAll("[data-cs-mascot]").length).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: names(game).a }));

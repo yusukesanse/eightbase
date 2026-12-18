@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
+import { backToBracket, unfold } from "./csTestHelpers";
 
 const baseEvent = {
   csEventId: "cs", name: "秋のCS", eventDate: "2026-10-10", status: "entry", demoDummy: false,
@@ -560,13 +561,13 @@ test.each(["running", "finished"])("%sでもキャンセル待ちの締切を伝
   expect(screen.queryByRole("button", { name: /参加する|参加をやめる/ })).toBeNull();
 });
 
-test.each([1, 2, 3])("新方式の申告シートは上位%s名の進出を2箇所で伝える", async (advanceCount) => {
+test.each([1, 2, 3])("新方式の申告シートは上位%s名の進出を「くわしく」の中で伝える", async (advanceCount) => {
   runningTable(4);
   event.rounds[0].type = "preliminary";
   event.rounds[0].advanceCount = advanceCount;
   render(<MahjongCsView />);
   fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
-  expect(screen.getAllByText(new RegExp(`上位${advanceCount}名が次へ進出`))).toHaveLength(2);
+  expect(screen.getAllByText(new RegExp(`上位${advanceCount}名が次へ進出`))).toHaveLength(1);
   expect(screen.queryByText(/1着のみ/)).toBeNull();
 });
 
@@ -574,7 +575,7 @@ test("新方式の決勝申告シートは進出を案内しない", async () =>
   runningTable(4);
   render(<MahjongCsView />);
   fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
-  expect(screen.getAllByText("決勝です。1位が優勝です。", { exact: false })).toHaveLength(2);
+  expect(screen.getAllByText("決勝です。1位が優勝です。", { exact: false })).toHaveLength(1);
   expect(screen.queryByText(/次へ進出|次のラウンドへ進出/)).toBeNull();
 });
 
@@ -583,7 +584,7 @@ test("旧方式の申告シートの進出案内を維持する", async () => {
   event.capacity = null;
   render(<MahjongCsView />);
   fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
-  expect(screen.getAllByText(/1着のみ/)).toHaveLength(2);
+  expect(screen.getAllByText(/1着のみ/)).toHaveLength(1);
 });
 
 test.each([1, 3])("卓の通過人数%sで強調し共通見出しを表示する", async (n) => {
@@ -615,7 +616,7 @@ test("通過人数が混在すると見出しから外して各卓に表示す�
   let panel = openTable("予選A卓");
   expect(within(panel).getAllByText(/^上位3名が決勝へ/)).toHaveLength(2);
   expect(row(panel, "選手3").dataset.advanced).toBe("true");
-  fireEvent.click(within(panel).getByRole("button", { name: "大会" }));
+  await backToBracket();
   panel = openTable("予選B卓");
   expect(within(panel).getAllByText(/^上位2名が決勝へ/)).toHaveLength(2);
   expect(row(panel, "B選手3").dataset.advanced).toBe("false");
@@ -626,5 +627,5 @@ test("申告シートはラウンドより卓の通過人数を優先する", as
   event.rounds[0].matches[0].advanceCount = 3;
   render(<MahjongCsView />);
   fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
-  expect(screen.getAllByText(/上位3名が次へ進出/)).toHaveLength(2);
+  expect(screen.getAllByText(/上位3名が次へ進出/)).toHaveLength(1);
 });

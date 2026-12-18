@@ -34,17 +34,36 @@ test("半荘2回の卓は、半荘ごとの持ち点の欄が2つ出て、まと
   mockGet(event(four));
   render(<MahjongCsView />);
   fireEvent.click(within(await yours()).getByRole("button", { name: "点数を入れる" }));
-  expect(screen.getByText(/この卓は半荘2回です/)).toBeInTheDocument();
-  expect(screen.getByText("画面を閉じても、入れた数字は残ります（「申告する」を押すまで送られません）。")).toBeInTheDocument();
+  // 説明は1文だけ先に出し、残りは「くわしく」の中
+  expect(screen.getByText("半荘ごとの自分の最終持ち点を入れてください（半荘2回）。")).toBeInTheDocument();
+  expect(screen.getByText("画面を閉じても、入れた数字は残ります（「申告する」を押すまで送られません）。").closest("details")).not.toBeNull();
   const first = screen.getByLabelText("第1半荘の最終持ち点");
   const second = screen.getByLabelText("第2半荘の最終持ち点");
   expect(screen.queryByLabelText("第3半荘の最終持ち点")).toBeNull();
   // キーボードは欄を押したときだけ出す
   expect(first).not.toHaveFocus();
+  // 空欄に薄い数字は出さない（入力済みに見える）。例は欄の上に書く
+  expect(first).not.toHaveAttribute("placeholder");
+  expect(screen.getAllByText("例：25,000")).toHaveLength(2);
   fireEvent.change(first, { target: { value: "32000" } });
-  expect(screen.getByRole("button", { name: "申告する" })).toBeDisabled();
+  // 足りない欄があっても「申告する」は押せる。押したら送らずに、足りない欄を書いて赤くし、そこへフォーカスする
+  fireEvent.click(screen.getByRole("button", { name: "申告する" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("第2半荘の持ち点を入れてください");
+  expect(sent()).toEqual([]);
+  expect(second).toHaveFocus();
+  expect(second).toHaveAttribute("aria-invalid", "true");
+  expect(first).toHaveAttribute("aria-invalid", "false");
+  fireEvent.change(second, { target: { value: "1550" } });
+  expect(screen.getByRole("alert")).toHaveTextContent("第2半荘の持ち点は100点単位で入れてください");
   fireEvent.change(second, { target: { value: "1500" } });
-  fireEvent.click(screen.getAllByRole("button", { name: /−|マイナス/ })[1]);
+  expect(screen.queryByRole("alert")).toBeNull();
+  // 符号は文字の2択。押しても数字は変わらず、マイナスのときは数字の前に「−」が出る
+  expect(screen.getAllByRole("button", { name: "プラス" })[1]).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getAllByRole("button", { name: "マイナス" })[1]);
+  expect(screen.getAllByRole("button", { name: "マイナス" })[1]).toHaveAttribute("aria-pressed", "true");
+  expect(second).toHaveValue("1500");
+  expect(second.previousElementSibling).toHaveTextContent("−");
+  expect(first.previousElementSibling).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await waitFor(() => expect(sent()).toEqual([{ csEventId: "cs1", matchId: "m1", hanchanPoints: [32000, -1500], expectedStatus: "reporting" }]));
   // 送れたら、その試合の下書きは消す
@@ -63,14 +82,24 @@ test("半荘が複数の卓の「来ていた」申請は、数を入れずに�
   await waitFor(() => expect(sent()).toEqual([{ csEventId: "cs1", matchId: "m1", action: "redoRequest", expectedStatus: "completed" }]));
 });
 
-test("管理者が合計だけ入れた卓（半荘ごとの値が無い）も、結果の表は合計を出し、半荘ごとの欄と連対は「—」", async () => {
+test("管理者が合計だけ入れた卓（半荘ごとの値が無い）は、全部「—」の表を出さずに一言で伝える（合計は選手の行に出ている）", async () => {
   mockGet(event([p("自分", { points: 90000, rank: 1 }), p("田中", { points: 60000, rank: 2 }), p("鈴木", { points: 30000, rank: 3 }), p("佐藤", { points: 20000, rank: 4 })],
     { status: "completed" }));
   render(<MahjongCsView />);
   await yours();
   fireEvent.click(screen.getAllByRole("button", { name: /予選A卓/ })[0]);
-  const table = within(screen.getByRole("region", { name: "半荘2回の結果" }));
-  expect(within(table.getByRole("rowheader", { name: "自分" }).closest("tr")!).getAllByRole("cell").map((c) => c.textContent)).toEqual(["—", "—", "90,000", "—"]);
+  expect(screen.queryByRole("region", { name: "半荘2回の結果" })).toBeNull();
+  expect(screen.getByText("この卓は管理者が持ち点の合計で入力しました")).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "卓" })).getByText("90,000")).toBeInTheDocument();
+});
+
+test("全員欠席で確定した卓は「管理者が入力」と出さない", async () => {
+  mockGet(event(four.map((x, i) => ({ ...x, absent: true, rank: i + 1 })), { status: "completed" }));
+  render(<MahjongCsView />);
+  await screen.findByRole("heading", { name: "麻雀CS" });
+  fireEvent.click(screen.getAllByRole("button", { name: /予選A卓/ })[0]);
+  expect(screen.getByRole("region", { name: "卓" })).toBeInTheDocument();
+  expect(screen.queryByText("この卓は管理者が持ち点の合計で入力しました")).toBeNull();
 });
 
 test("入れかけの数字は、シートを閉じて開き直しても残る", async () => {

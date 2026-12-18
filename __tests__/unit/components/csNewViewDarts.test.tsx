@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
+import { backToBracket, unfold } from "./csTestHelpers";
 
 // 利用者のCS画面（新しいデザイン）をダーツで固定する。部品はポーカーと共用（csNewViewPoker.test.tsx）で、ここはダーツの形と言葉を確かめる:
 // 1試合 2〜4人・試合ごとに違う通過人数・シード・3回戦・管理者が付けた試合名、「試合／点数を入れる／点／追加スロー」、「卓」「席」を出さない。
@@ -154,7 +155,7 @@ describe("試合の画面", () => {
   test("申告ずみ: 「申告を修正」になり、未申告の人を欠席にできる（確認つき・元の並び位置で送る）。欠席は取り消せる", async () => {
     mockGet(event(bracket({ q1: match("q1", "準々決勝A卓", [p("田中", 612), p("来ない人"), p("自分", 540), p("休んだ人", null, null, { absent: true })]) })));
     render(<MahjongCsView game="darts" />);
-    const view = await openMine();
+    const view = unfold(await openMine());
     expect(within(view).getByRole("heading", { name: "この試合の4人" })).toBeInTheDocument();
     expect(within(view).getByText("2/3")).toBeInTheDocument();
     expect(within(view).getByText("まだ：来ない人")).toBeInTheDocument();
@@ -203,7 +204,7 @@ describe("試合の画面", () => {
     expect(within(matchScreen()).getByRole("heading", { name: "第5試合" })).toBeInTheDocument();
     expect(within(matchScreen()).getByRole("heading", { name: "この試合の4人" })).toBeInTheDocument();
     expect(within(matchScreen()).getByRole("button", { name: "点数を入れる" })).toBeInTheDocument();
-    fireEvent.click(within(matchScreen()).getByRole("button", { name: "大会" }));
+    await backToBracket();
     fireEvent.click(tile("第2試合（確定）をひらく"));
     expect(within(matchScreen()).getByRole("heading", { name: "この試合の2人" })).toBeInTheDocument();
     expect(within(matchScreen()).getAllByText("次のラウンドへ進出")).toHaveLength(1);

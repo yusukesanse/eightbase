@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
+import { backToBracket, unfold } from "./csTestHelpers";
 
 // 利用者のCS画面（新しいデザイン）をポーカーで固定する。ネットワーク境界だけを fetch のモックにし、表示と操作は実コンポーネントを使う。
 type P = { displayName: string; pictureUrl: string; points: number | null; rank: number | null; seed: boolean; isMe: boolean; [k: string]: unknown };
@@ -152,10 +153,12 @@ describe("試合の画面", () => {
     expect(rows).toHaveLength(8);
     expect(rows[0]).toHaveTextContent("自分");
     expect(within(view).getByRole("button", { name: "申告を修正" })).toBeInTheDocument();
-    expect(within(view).getAllByRole("button", { name: /を欠席にする$/ })).toHaveLength(3);
+    // 「欠席にする」は行に並べない。未申告の3人の行を押すと、それぞれの下に出る
+    expect(within(view).queryByRole("button", { name: /を欠席にする$/ })).toBeNull();
+    expect(within(unfold(view)).getAllByRole("button", { name: /を欠席にする$/ })).toHaveLength(3);
     // 確定前はほかの人のチップを出さない
     expect(within(view).queryByText("100")).toBeNull();
-    fireEvent.click(within(view).getByRole("button", { name: "大会" }));
+    await backToBracket();
     expect(screen.queryByRole("region", { name: "試合" })).toBeNull();
     expect(await yours()).toBeInTheDocument();
   });
@@ -274,7 +277,7 @@ describe("15秒ごとの自動更新", () => {
     expect(gets()).toBe(2);
     expect(screen.getByLabelText("終了時のチップ")).toHaveValue("1234");
     fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
-    fireEvent.click(within(matchScreen()).getByRole("button", { name: "大会" }));
+    await backToBracket();
     expect(screen.getByRole("tab", { name: "選手 12" })).toHaveAttribute("aria-selected", "true");
   });
 
@@ -364,21 +367,29 @@ describe("試合をひらいたまま、その試合が確定したとき", () =
     expect(screen.queryByText("決勝卓 の結果")).toBeNull();
   });
 
-  test("画面の位置: 開いただけでは動かさない。試合をひらくと先頭へ、一覧からひらいて戻ると元の札へ", async () => {
-    const scrolled: string[] = [];
+  test("画面の位置: 開いただけでは動かさない。試合をひらくと先頭へ、戻ると開く前の位置へ", async () => {
+    const scrolled: (string | number)[] = [];
     Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.id || "先頭"); };
+    const scrollTo = jest.spyOn(window, "scrollTo").mockImplementation(((_x: number, y: number) => { scrolled.push(y); }) as typeof window.scrollTo);
+    const setY = (value: number) => Object.defineProperty(window, "scrollY", { value, configurable: true });
     try {
       mockGet(event(bracket()));
       render(<MahjongCsView game="poker" />);
-      fireEvent.click(await screen.findByRole("button", { name: /^第2試合/ }));
+      const tile = await screen.findByRole("button", { name: /^第2試合/ });
+      setY(640);
+      fireEvent.click(tile);
       // 最初の表示では動かない（上の種目タブを隠さない）。動くのはひらいた1回だけ
       expect(scrolled).toEqual(["先頭"]);
-      fireEvent.click(within(matchScreen()).getByRole("button", { name: "大会" }));
-      expect(scrolled).toEqual(["先頭", "cs-match-b"]);
+      setY(0);
+      await backToBracket();
+      expect(scrolled).toEqual(["先頭", 640]);
+      setY(120);
       fireEvent.click(within(await yours()).getByRole("button", { name: "試合をひらく" }));
-      fireEvent.click(within(matchScreen()).getByRole("button", { name: "大会" }));
-      expect(scrolled.slice(2)).toEqual(["先頭", "先頭"]);
+      await backToBracket();
+      expect(scrolled.slice(2)).toEqual(["先頭", 120]);
     } finally {
+      scrollTo.mockRestore();
+      setY(0);
       delete (Element.prototype as Partial<Element>).scrollIntoView;
     }
   });

@@ -3,6 +3,7 @@ import "@testing-library/jest-dom";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
 import { CS_NEW_VIEW_GAMES } from "@/lib/csSchedule";
+import { unfold } from "./csTestHelpers";
 
 // CS当日の「欠席」: 同卓の人が、来ない人を欠席にする／取り消す。画面は相手の ID を持たないので卓の中の並び位置で送る。
 const player = (name: string, isMe = false, points: number | null = null, over: Record<string, unknown> = {}) =>
@@ -25,12 +26,12 @@ const mockGet = (ev: unknown, game: string) => {
 // 新しい画面の種目（CS_NEW_VIEW_GAMES）は、選手の行と欠席の操作が試合の画面（麻雀は卓の画面）にある。「あなたの卓」からひらいて、その画面を返す
 const myTable = async () => {
   const opened = screen.queryByRole("region", { name: unit });
-  if (opened) return opened;
+  if (opened) return unfold(opened);
   const card = await screen.findByRole("region", { name: "あなたの卓" });
   const open = within(card).queryByRole("button", { name: `${unit}をひらく` });
   if (!open) return card;
   fireEvent.click(open);
-  return screen.getByRole("region", { name: unit });
+  return unfold(screen.getByRole("region", { name: unit }));
 };
 const sentBody = () => JSON.parse((fetch as jest.Mock).mock.calls.find(([url]) => String(url).endsWith("/cs/match"))![1].body);
 
@@ -202,7 +203,7 @@ describe("欠席にされた本人の画面", () => {
       player("自分", true, null, { rank: 4, absent: true })], {}, { status: "completed", canRedo: true }), "mahjong");
     render(<MahjongCsView />);
     fireEvent.click(within(await myTable()).getByRole("button", { name: "来ていたことを申請する" }));
-    fireEvent.change(screen.getByPlaceholderText("25000"), { target: { value: "40000" } });
+    fireEvent.change(screen.getByLabelText("最終持ち点"), { target: { value: "40000" } });
     expect(screen.queryByRole("button", { name: "申告する" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
     expect(fetch).not.toHaveBeenCalledWith("/api/mahjong/cs/match", expect.anything());
@@ -236,7 +237,7 @@ describe("欠席にされた本人の画面", () => {
     render(<MahjongCsView />);
     fireEvent.click(within(await myTable()).getByRole("button", { name: "結果を申告" }));
     expect(screen.getByText("最終持ち点")).toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText("25000"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("最終持ち点"), { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "申告する" }));
     await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", points: 0, expectedStatus: "tiebreak" }));
   });
