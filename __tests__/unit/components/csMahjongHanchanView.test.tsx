@@ -47,6 +47,30 @@ test("半荘2回の卓は、半荘ごとの持ち点の欄が2つ出て、まと
   fireEvent.click(screen.getAllByRole("button", { name: /−|マイナス/ })[1]);
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await waitFor(() => expect(sent()).toEqual([{ csEventId: "cs1", matchId: "m1", hanchanPoints: [32000, -1500], expectedStatus: "reporting" }]));
+  // 送れたら、その試合の下書きは消す
+  await waitFor(() => expect(sessionStorage.getItem("csHanchanDraft:m1")).toBeNull());
+});
+
+test("半荘が複数の卓の「来ていた」申請は、数を入れずに確認だけで送る", async () => {
+  mockGet(event([p("自分", { absent: true, rank: 4 }), p("田中", { points: 60000, rank: 1, hanchanPoints: [30000, 30000] }),
+    p("鈴木", { points: 50000, rank: 2, hanchanPoints: [25000, 25000] }), p("佐藤", { points: 40000, rank: 3, hanchanPoints: [20000, 20000] })],
+  { status: "completed", canRedo: true }));
+  render(<MahjongCsView />);
+  fireEvent.click(await screen.findByRole("button", { name: "来ていたことを申請する" }));
+  expect(screen.queryByLabelText(/最終持ち点/)).toBeNull();
+  expect(screen.getByText(/半荘ごとの持ち点を申告してください/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "申請する" }));
+  await waitFor(() => expect(sent()).toEqual([{ csEventId: "cs1", matchId: "m1", action: "redoRequest", expectedStatus: "completed" }]));
+});
+
+test("管理者が合計だけ入れた卓（半荘ごとの値が無い）も、結果の表は合計を出し、半荘ごとの欄と連対は「—」", async () => {
+  mockGet(event([p("自分", { points: 90000, rank: 1 }), p("田中", { points: 60000, rank: 2 }), p("鈴木", { points: 30000, rank: 3 }), p("佐藤", { points: 20000, rank: 4 })],
+    { status: "completed" }));
+  render(<MahjongCsView />);
+  await yours();
+  fireEvent.click(screen.getAllByRole("button", { name: /予選A卓/ })[0]);
+  const table = within(screen.getByRole("region", { name: "半荘2回の結果" }));
+  expect(within(table.getByRole("rowheader", { name: "自分" }).closest("tr")!).getAllByRole("cell").map((c) => c.textContent)).toEqual(["—", "—", "90,000", "—"]);
 });
 
 test("入れかけの数字は、シートを閉じて開き直しても残る", async () => {
@@ -101,7 +125,7 @@ describe("管理画面", () => {
   };
   const posts = () => (fetch as jest.Mock).mock.calls.filter(([, o]) => o?.method === "POST").map(([url, o]) => [url, JSON.parse(o.body)]);
 
-  test("進行中の試合ごとに半荘の回数を選べる（席が埋まっていない卓も）。選ぶと setHanchan を送る", async () => {
+  test("進行中の試合ごとに半荘の回数を選べる（席が埋まっていない卓も）。選んだだけでは送らず、確認してから setHanchan を送る", async () => {
     mockAdmin(adminEvent());
     render(<SeasonMahjongCsPage />);
     const a = await screen.findByLabelText("予選A卓の半荘の回数");
@@ -109,15 +133,54 @@ describe("管理画面", () => {
     expect(screen.getByLabelText("決勝卓の半荘の回数")).toHaveValue("2");
     expect(within(a).getAllByRole("option").map((o) => o.textContent)).toEqual(["1回", "2回", "3回", "4回"]);
     fireEvent.change(a, { target: { value: "3" } });
+    expect(screen.getByText("予選A卓を半荘3回に変えますか？")).toBeInTheDocument();
+    expect(posts()).toEqual([]);
+    // やめられる
+    fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+    expect(screen.queryByText("予選A卓を半荘3回に変えますか？")).toBeNull();
+    fireEvent.change(a, { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "変える" }));
     await waitFor(() => expect(posts()).toEqual([["/api/admin/mahjong/cs/cs1/fix", { action: "setHanchan", matchId: "A", count: 3 }]]));
   });
 
-  test("申告が始まっている試合は選べない。サーバーが断ったら理由を出す", async () => {
-    mockAdmin(adminEvent(25000), { ok: false, body: { error: "申告が始まっているので変えられません" } });
+  test("申告が入っている試合は「入っている申告が消えます」と確かめる。サーバーが断ったら理由を出す", async () => {
+    mockAdmin(adminEvent(25000), { ok: false, body: { error: "次の卓に結果が入っているため変えられません" } });
+    render(<SeasonMahjongCsPage />);
+    fireEvent.change(await screen.findByLabelText("予選A卓の半荘の回数"), { target: { value: "2" } });
+    expect(screen.getByText("入っている申告が消えます。予選A卓を半荘2回に変えますか？")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "変える" }));
+    expect(await screen.findByText("次の卓に結果が入っているため変えられません")).toBeInTheDocument();
+    // 「申告が消えます」を確かめたことを付けて送る
+    expect(posts()).toEqual([["/api/admin/mahjong/cs/cs1/fix", { action: "setHanchan", matchId: "A", count: 2, clear: true }]]);
+  });
+
+  test("確定済みの試合は回数を選べない", async () => {
+    const ev = adminEvent(40000);
+    ev.rounds[0].matches[0].status = "completed";
+    mockAdmin(ev);
     render(<SeasonMahjongCsPage />);
     expect(await screen.findByLabelText("予選A卓の半荘の回数")).toBeDisabled();
-    expect(screen.getByText("申告が始まっているので変えられません")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("決勝卓の半荘の回数"), { target: { value: "1" } });
-    await waitFor(() => expect(screen.getAllByText("申告が始まっているので変えられません")).toHaveLength(2));
+    expect(screen.getByText("確定済みの試合は変えられません")).toBeInTheDocument();
+  });
+
+  test("半荘が複数の試合の結果入力は「持ち点の合計（半荘N回）」を入れ、合計は 100,000 × 回数で確かめる", async () => {
+    const ev = adminEvent();
+    (ev.rounds[0].matches[0] as { hanchanCount?: number }).hanchanCount = 2;
+    mockAdmin(ev);
+    render(<SeasonMahjongCsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "結果入力" }));
+    expect(screen.getByText(/持ち点の合計（半荘2回）を入力・合計200,000点/)).toBeInTheDocument();
+    const selects = screen.getAllByRole("combobox").filter((el) => within(el).queryByRole("option", { name: "順位" }));
+    ["a", "b", "c", "d"].forEach((id, i) => {
+      fireEvent.change(screen.getByLabelText(`選手${id}の持ち点の合計（半荘2回）`), { target: { value: String([40000, 30000, 20000, 10000][i]) } });
+      fireEvent.change(selects[i], { target: { value: String(i + 1) } });
+    });
+    fireEvent.click(screen.getByRole("button", { name: /保存|確定/ }));
+    expect(screen.getByText("合計が 100,000 点です（200,000点になる必要があります）")).toBeInTheDocument();
+    expect(posts()).toEqual([]);
+    fireEvent.change(screen.getByLabelText("選手aの持ち点の合計（半荘2回）"), { target: { value: "140000" } });
+    fireEvent.click(screen.getByRole("button", { name: /保存|確定/ }));
+    await waitFor(() => expect(posts()).toEqual([["/api/admin/mahjong/cs/cs1/fix", { action: "editMatch", matchId: "A",
+      results: ["a", "b", "c", "d"].map((id, i) => ({ lineUserId: id, points: [140000, 30000, 20000, 10000][i], rank: i + 1 })) }]]));
   });
 });

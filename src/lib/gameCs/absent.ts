@@ -110,7 +110,8 @@ export function applyRedo(
     if (blocked) return { status: 409, error: blocked };
     if (request && request.lineUserId !== userId) return { status: 409, error: "この卓にはすでに申請があります" };
     // 追加勝負の値を出さずに欠席にされた人は持ち点が残っているので、値は要らない（承認されたら追加勝負に戻る）
-    const needsValue = value.claim === undefined && me.points == null;
+    // 麻雀の半荘が複数の卓も値は要らない（1つの数では入れられない。承認されたら本人が半荘ごとの持ち点を入れる）。送られても使わない
+    const needsValue = value.claim === undefined && me.points == null && (match.hanchanCount ?? 1) === 1;
     if (needsValue && value.points === undefined) return { status: 400, error: "自分の結果を入力してください" };
     const next: RedoRequest = {
       lineUserId: userId, requestedAt: now,
@@ -118,8 +119,7 @@ export function applyRedo(
     };
     // 麻雀: ほかの3人の持ち点がそろっている卓は、合わせて10万点になる値だけ受け付ける（ほかにも欠席者がいれば確かめられないので見ない）
     const rest = match.players.filter((p) => p !== me);
-    // 半荘が複数の卓は申請の値を使わない（承認されたら本人が半荘ごとの持ち点を入れる）ので確かめない
-    if (ctx.rules.game === "mahjong" && next.points !== undefined && match.players.length === 4 && rest.every((p) => p.points != null && !p.hanchanPoints)
+    if (ctx.rules.game === "mahjong" && next.points !== undefined && match.players.length === 4 && rest.every((p) => p.points != null)
       && rest.reduce((sum, p) => sum + (p.points as number), next.points) !== MAHJONG_TABLE_TOTAL) {
       return { status: 409, error: "ほかの3人の持ち点と合わせて10万点になりません。持ち点を確かめてください" };
     }

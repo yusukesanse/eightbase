@@ -194,8 +194,12 @@ export async function PATCH(req: NextRequest) {
             matchStatus: match.status, eventStatus: event.status };
         }
         // 承認: 申請者の欠席を外して持ち点を入れる。持ち点のある人（着順を選ばずに欠席にされた）は持ち点をそのままに着順選びへ戻す
-        // 半荘が複数の卓: 申請の値（1つの数）は使わない。欠席だけ外して申告待ちに戻し、本人が半荘ごとの持ち点を入れる
-        match.players = withRedoValue(match.players, hanchanCountOf(match) > 1 ? { ...out.request, points: undefined } : out.request);
+        // 半荘が複数の卓の申請は値を持たない（applyRedo）。欠席だけ外れて申告待ちに戻り、本人が半荘ごとの持ち点を入れる
+        match.players = withRedoValue(match.players, out.request);
+        // 管理者が合計だけ入れた卓（半荘ごとの値が無い）: そのままでは戻った人が申告しても確定しないので、合計だけの人も申告待ちに戻す
+        if (hanchanCountOf(match) > 1) {
+          match.players = match.players.map((p) => (p.points != null && !p.hanchanPoints ? { ...dropTiebreak(p), points: null, rank: null } : p));
+        }
       } else if (auto) {
         // DEV-ONLY: デモの全ダミー卓を自動確定（並び順に順位・標準点）。
         if (!isDemo) return { status: 403 as const, error: "この操作はデモCSでのみ利用できます" };

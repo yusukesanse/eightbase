@@ -124,6 +124,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
           await load();
           return;
         }
+        // 半荘ごとの持ち点を送れたら、その試合の下書きは消す（申告済みの値はサーバーから出る）
+        if (body.hanchanPoints) try { sessionStorage.removeItem(`csHanchanDraft:${matchId}`); } catch { /* 消せなくても困らない */ }
         // シートを閉じるのは取り直しのあと（先に閉じると、更新前の表示が1〜2秒見える）。その間は busy で送信できない
         await load();
         setInputMatch(null);

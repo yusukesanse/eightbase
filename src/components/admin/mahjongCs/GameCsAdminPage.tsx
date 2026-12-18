@@ -26,6 +26,8 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState<"resetBracket" | "delete" | null>(null);
   const [editMatch, setEditMatch] = useState<MahjongCsMatch | null>(null);
+  // 半荘の回数の変更は、選んだ瞬間に送らず確認をはさむ（押し間違い防止。申告が入っている卓は申告が消える）
+  const [hanchanAsk, setHanchanAsk] = useState<{ matchId: string; label: string; count: number; reported: boolean } | null>(null);
   const selected = events.find((event) => event.csEventId === selectedId) ?? null;
   const legacy = selected !== null && selected.capacity === undefined;
   // 勝った人を申告する種目（ビリヤード）。点数は出さず 勝ち／負け で出す
@@ -52,15 +54,17 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
     void fetchEvents();
   }, [fetchEvents]);
 
-  // 麻雀だけ: 試合ごとの半荘の回数（進行中・その試合にまだ誰も申告していない間だけ変えられる）
-  async function setHanchan(matchId: string, count: number) {
+  // 麻雀だけ: 試合ごとの半荘の回数（進行中・確定前の試合だけ。申告が入っていれば、その卓の申告は消える）
+  async function setHanchan(matchId: string, count: number, clear: boolean) {
     if (!selected) return;
+    setHanchanAsk(null);
     setBusy(true);
     setError(null);
     try {
       const res = await fetch(`/api/admin/${rules.game}/cs/${selected.csEventId}/fix`, {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "setHanchan", matchId, count }),
+        // clear＝「入っている申告が消えます」を確かめた。画面が古くて確かめていない申告は、サーバーが消さずに断る
+        body: JSON.stringify({ action: "setHanchan", matchId, count, ...(clear ? { clear: true } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) setError(data.error ?? "更新に失敗しました");
@@ -351,8 +355,7 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                         : "結果待ち"}
                                 </span>
                                 {/* 札の席が全部埋まった卓だけ（麻雀は4席） */}
-                                {/* 半荘が複数の試合は管理画面から直せない（サーバーも 409） */}
-                                {!legacy && m.players.length === (m.seats ?? []).length && hanchanCountOf(m) === 1 && (
+                                {!legacy && m.players.length === (m.seats ?? []).length && (
                                   <button
                                     onClick={() => {
                                       setError(null);
@@ -375,13 +378,26 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                   aria-label={`${m.label}の半荘の回数`}
                                   className="rounded-lg border border-[#231714]/20 bg-white px-2 py-1 text-sm text-[#231714] disabled:bg-gray-100"
                                   value={hanchanCountOf(m)}
-                                  disabled={busy || selected.status !== "running" || hasResult(m)}
-                                  onChange={(e) => void setHanchan(m.matchId, Number(e.target.value))}
+                                  disabled={busy || selected.status !== "running" || m.status === "completed"}
+                                  onChange={(e) => setHanchanAsk({ matchId: m.matchId, label: m.label, count: Number(e.target.value), reported: hasResult(m) })}
                                 >
                                   {Array.from({ length: HANCHAN_MAX }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}回</option>)}
                                 </select>
-                                {selected.status === "running" && hasResult(m) && <span className="text-[#231714]/60">申告が始まっているので変えられません</span>}
+                                {selected.status === "running" && m.status === "completed" && <span className="text-[#231714]/60">確定済みの試合は変えられません</span>}
                               </label>
+                            )}
+                            {hanchanAsk?.matchId === m.matchId && (
+                              <div className="mb-2 space-y-3 rounded-xl border border-orange-200 bg-orange-50 p-4">
+                                <p className="text-xs">
+                                  {hanchanAsk.reported
+                                    ? `入っている申告が消えます。${hanchanAsk.label}を半荘${hanchanAsk.count}回に変えますか？`
+                                    : `${hanchanAsk.label}を半荘${hanchanAsk.count}回に変えますか？`}
+                                </p>
+                                <div className="flex gap-2">
+                                  <button disabled={busy} className={csButton} onClick={() => void setHanchan(hanchanAsk.matchId, hanchanAsk.count, hanchanAsk.reported)}>変える</button>
+                                  <button disabled={busy} className={csButton} onClick={() => setHanchanAsk(null)}>キャンセル</button>
+                                </div>
+                              </div>
                             )}
                             <div className="space-y-1">
                               {[...m.players]
@@ -518,6 +534,10 @@ function MatchResultModal({
 
   const total = rows.reduce((s, r) => s + (Number(r.points) || 0), 0);
   const is4 = match.players.length === 4;
+  // 麻雀の半荘が複数の試合は「持ち点の合計」を入れる（合計と範囲は回数ぶん。保存すると半荘ごとの値は消える）
+  const hanchan = rules.game === "mahjong" ? hanchanCountOf(match) : 1;
+  const tableTotal = 100000 * hanchan;
+  const pointsMax = 200000 * hanchan;
 
   async function save() {
     setError(null);
@@ -542,15 +562,15 @@ function MatchResultModal({
           (r) =>
             !Number.isInteger(Number(r.points)) ||
             Number(r.points) % 100 !== 0 ||
-            Math.abs(Number(r.points)) > 200000,
+            Math.abs(Number(r.points)) > pointsMax,
         )
       ) {
-        setError("点数は−200,000〜200,000の範囲で100点単位の整数を入力してください");
+        setError(`点数は−${pointsMax.toLocaleString()}〜${pointsMax.toLocaleString()}の範囲で100点単位の整数を入力してください`);
         return;
       }
       // 欠席の人がいる卓は合計を見ない
-      if (is4 && absentIds.length === 0 && total !== 100000) {
-        setError(`合計が ${total.toLocaleString()} 点です（100,000点になる必要があります）`);
+      if (is4 && absentIds.length === 0 && total !== tableTotal) {
+        setError(`合計が ${total.toLocaleString()} 点です（${tableTotal.toLocaleString()}点になる必要があります）`);
         return;
       }
     }
@@ -628,7 +648,7 @@ function MatchResultModal({
             ? "勝った人を選んで確定します（2人の申告が食い違った卓・片方が申告しない卓もここで確定できます）"
             : scored
             ? `全員の${rules.scoreLabel}を入力${needTiebreak ? `（同点の人は${rules.tiebreakLabel}の結果も）` : ""}`
-            : `${is4 ? "合計100,000点・" : ""}順位は1〜${match.players.length}を1人ずつ`}
+            : `${hanchan > 1 ? `持ち点の合計（半荘${hanchan}回）を入力・` : ""}${is4 ? `合計${tableTotal.toLocaleString()}点・` : ""}順位は1〜${match.players.length}を1人ずつ${hanchan > 1 ? "。保存すると、申告された半荘ごとの持ち点は消えます" : ""}`}
         </p>
         {wasCompleted && (
           <div
@@ -738,12 +758,13 @@ function MatchResultModal({
                   <input
                     type="number"
                     step={100}
-                    min={-200000}
-                    max={200000}
+                    min={-pointsMax}
+                    max={pointsMax}
                     disabled={r.absent}
                     value={r.absent ? "" : r.points}
                     onChange={(e) => setRow(i, { points: e.target.value })}
-                    placeholder="点数"
+                    aria-label={`${r.displayName}の${hanchan > 1 ? `持ち点の合計（半荘${hanchan}回）` : "点数"}`}
+                    placeholder={hanchan > 1 ? "持ち点の合計" : "点数"}
                     className="w-28 px-3 py-2 text-sm border border-[#231714]/10 rounded-lg text-right"
                   />
                 </>
@@ -753,7 +774,7 @@ function MatchResultModal({
         </div>}
         {!scored && !winner && is4 && absentIds.length === 0 && (
           <div
-            className={`mt-3 text-right text-xs font-medium ${total === 100000 ? "text-[#231714]/85" : "text-red-500"}`}
+            className={`mt-3 text-right text-xs font-medium ${total === tableTotal ? "text-[#231714]/85" : "text-red-500"}`}
           >
             合計: {total.toLocaleString()} 点
           </div>

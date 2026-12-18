@@ -667,6 +667,7 @@ function DartsGamesTable({ players }: { players: PubCsPlayer[] }) {
 /**
  * 麻雀の半荘が複数の卓の結果（各自が入れた半荘ごとの持ち点・合計・連対数）。順位がどう出たかを見せるための表。
  * 連対数＝半荘ごとに1着か2着だった回数（合計が同じときに多い人が上）。全員そろうまでは出さない（途中の値で数えると変わるため）。
+ * 管理者が結果を入れた卓は半荘ごとの値が無い（合計だけ）。その人の半荘ごとの欄と連対は「—」。
  */
 function HanchanTable({ players, count, done }: { players: PubCsPlayer[]; count: number; done: boolean }) {
   const cell = "px-1 py-2 text-right tabular-nums";
@@ -690,8 +691,8 @@ function HanchanTable({ players, count, done }: { players: PubCsPlayer[]; count:
             {players.map((p, i) => (
               <tr key={i} className="border-t border-[color:var(--eb-line)]">
                 <th scope="row" className="max-w-[6em] truncate py-2 text-left font-bold">{p.displayName}</th>
-                {Array.from({ length: count }, (_, k) => <td key={k} className={cell}>{p.hanchanPoints ? n(p.hanchanPoints[k]) : p.absent ? "—" : "まだ"}</td>)}
-                <td className={`${cell} font-bold`}>{p.hanchanPoints && p.points != null ? n(p.points) : p.absent ? "欠席" : "—"}</td>
+                {Array.from({ length: count }, (_, k) => <td key={k} className={cell}>{p.hanchanPoints ? n(p.hanchanPoints[k]) : p.absent || done || p.points != null ? "—" : "まだ"}</td>)}
+                <td className={`${cell} font-bold`}>{p.points != null ? n(p.points) : p.absent ? "欠席" : "—"}</td>
                 <td className="py-2 pl-1 text-right tabular-nums">{p.hanchanPoints && ready ? `${rentai[i]}回` : "—"}</td>
               </tr>
             ))}
