@@ -1,6 +1,6 @@
 /**
  * PATCH /api/darts/cs/match の「1試合＝3ゲーム」（カウントアップ・01・クリケット）。
- * 全員そろうまで points は空、そろうと順位ポイントの合計で確定。同点は卓の誰かが上になる人を選ぶ。
+ * 各自が3ゲームの自分の順位を送る。全員そろうまで points は空、そろうと順位ポイント（リーグと同じ配点）の合計で確定。同点は卓の誰かが上になる人を選ぶ。
  * 1つの数で申告が始まっている卓（旧形式）は今までどおり（dartsCsMatchRoute.test.ts がその回帰）。
  */
 jest.mock("@/lib/auth", () => ({ requireGameUser: jest.fn() }));
@@ -48,29 +48,31 @@ function setup(ids: string[], advance: number, collection = "dartsCsEvents") {
 
 test("全員そろうまで points は入らない。そろうと順位ポイントの合計で確定し、上位が次へ進む", async () => {
   const t = setup(["a", "b", "c"], 1);
-  expect((await send("a", { games: g(700, 0, 300) })).status).toBe(200);
-  await send("b", { games: g(600, 40, 200) });
+  expect((await send("a", { games: g(1, 1, 1) })).status).toBe(200);
+  await send("b", { games: g(2, 2, 2) });
   expect(t.match().status).toBe("reporting");
   expect(t.match().players.map((p) => p.points)).toEqual([null, null, null]);
-  expect(t.by("a").dartsGames).toEqual(g(700, 0, 300));
-  const res = await send("c", { games: g(500, 80, 100) });
+  expect(t.by("a").dartsGames).toEqual(g(1, 1, 1));
+  const res = await send("c", { games: g(3, 3, 3) });
   expect((await res.json()).status).toBe("completed");
-  expect(["a", "b", "c"].map((id) => [t.by(id).points, t.by(id).rank])).toEqual([[12, 1], [9, 2], [6, 3]]);
+  // 3人の表は 8・4.5・1（合計は小数になる）
+  expect(["a", "b", "c"].map((id) => [t.by(id).points, t.by(id).rank])).toEqual([[24, 1], [13.5, 2], [3, 3]]);
   expect(t.match(1).players.map((p) => p.lineUserId).sort()).toEqual(["a", "x", "y"]);
 });
 
 test("そろう前なら書き直せる（最後の値で計算する）", async () => {
   const t = setup(["a", "b"], 1);
-  await send("a", { games: g(100, 0, 0) });
-  await send("a", { games: g(900, 0, 900) });
-  await send("b", { games: g(500, 0, 500) });
+  await send("a", { games: g(2, 2, 2) });
+  await send("a", { games: g(1, 1, 1) });
+  await send("b", { games: g(2, 2, 2) });
   expect(t.match().status).toBe("completed");
   expect(t.by("a").rank).toBe(1);
 });
 
-test("3ゲームの値は3つとも0〜1,000,000の整数（不正は400で保存しない）", async () => {
+test("順位は3つとも1〜卓の席の数の整数（不正は400で保存しない。古い画面からの点数も400）", async () => {
   const t = setup(["a", "b"], 1);
-  for (const games of [g(-1, 0, 0), g(1.5, 0, 0), g(0, 0, 1_000_001), { countUp: 1, zeroOne: 2 }, "x", null]) {
+  // g(1, 1, 3): 2人の卓に3位は無い
+  for (const games of [g(0, 1, 1), g(1.5, 1, 1), g(1, 1, 9), g(1, 1, 3), g(612, 0, 240), { countUp: 1, zeroOne: 2 }, "x", null]) {
     expect((await send("a", { games })).status).toBe(400);
   }
   expect(t.by("a").dartsGames).toBeUndefined();
@@ -83,19 +85,19 @@ test("同卓でない人は申告も、選ぶこともできない", async () =>
 });
 
 describe("同点は卓の誰かが上になる人を選ぶ", () => {
-  // a・b が合計 11pt で同点（c は 6pt）。通過は1人
+  // a・b が合計 18.75pt で同点（c は 3pt）。通過は1人
   const tie = async () => {
     const t = setup(["a", "b", "c"], 1);
-    await send("a", { games: g(700, 0, 100) }); // 4 + 4 + 3 = 11（b は 3 + 4 + 4 = 11）
-    await send("b", { games: g(600, 0, 200) });
-    await send("c", { games: g(100, 90, 0) });
+    await send("a", { games: g(1, 2, 1) }); // 8 + 4.5 + 6.25（CR は a・b が同じ1位＝(8+4.5)/2）
+    await send("b", { games: g(2, 1, 1) });
+    await send("c", { games: g(3, 3, 3) });
     return t;
   };
 
   test("境目の同点は tiebreak になり、追加スローの値は受け付けない", async () => {
     const t = await tie();
     expect(t.match().status).toBe("tiebreak");
-    expect([t.by("a").points, t.by("b").points, t.by("c").points]).toEqual([11, 11, 6]);
+    expect([t.by("a").points, t.by("b").points, t.by("c").points]).toEqual([18.75, 18.75, 3]);
     expect((await send("a", { points: 50, tiebreakRound: 1 })).status).toBe(409);
     expect(t.by("a").tiebreakPoints).toBeUndefined();
   });
@@ -118,7 +120,7 @@ describe("同点は卓の誰かが上になる人を選ぶ", () => {
     expect((await send("a", { action: "pick", targetIndex: t.index("b"), tiebreakRound: 2 })).status).toBe(409);
     expect(t.match().status).toBe("tiebreak");
     const u = setup(["a", "b", "c", "d"], 1);
-    for (const id of ["a", "b", "c"]) await send(id, { games: g(5, 5, 5) });
+    for (const id of ["a", "b", "c"]) await send(id, { games: g(1, 1, 1) });
     await send("a", { action: "absent", targetUserId: "d", absent: true });
     expect(u.match().status).toBe("tiebreak");
     expect((await send("d", { action: "pick", targetIndex: u.index("a") })).status).toBe(409);
@@ -126,16 +128,16 @@ describe("同点は卓の誰かが上になる人を選ぶ", () => {
 
   test("同点のあとに値を直すと、合計を計算し直す", async () => {
     const t = await tie();
-    const res = await send("a", { games: g(700, 0, 300), expectedStatus: "tiebreak" });
+    const res = await send("a", { games: g(1, 1, 1), expectedStatus: "tiebreak" });
     expect((await res.json()).status).toBe("completed");
-    expect([t.by("a").points, t.by("b").points]).toEqual([12, 10]);
+    expect([t.by("a").points, t.by("b").points]).toEqual([20.5, 17]);
   });
 
   test("3人の同点（決勝）: 1人選ぶと残りの2人でもう一度選ぶ", async () => {
     const t = setup(["a", "b", "c"], 1);
     const db = t.db._get("dartsCsEvents", "cs1");
     t.db._set("dartsCsEvents", "cs1", { ...db, rounds: [{ ...(db.rounds as object[])[0], type: "final", label: "決勝" }] });
-    for (const id of ["a", "b", "c"]) await send(id, { games: g(5, 5, 5) });
+    for (const id of ["a", "b", "c"]) await send(id, { games: g(1, 1, 1) });
     expect(t.match().status).toBe("tiebreak");
     await send("a", { action: "pick", targetIndex: t.index("c"), tiebreakRound: 1 });
     expect(t.match().status).toBe("tiebreak");
@@ -150,30 +152,30 @@ describe("同点は卓の誰かが上になる人を選ぶ", () => {
 describe("欠席", () => {
   test("3ゲームを入れた人が、まだの人を欠席にできる。最後の未申告者を欠席にすると確定する", async () => {
     const t = setup(["a", "b", "c"], 1);
-    await send("a", { games: g(700, 0, 300) });
+    await send("a", { games: g(1, 1, 1) });
     // まだ入れていない人は押せない
     expect((await send("b", { action: "absent", targetUserId: "c", absent: true })).status).toBe(409);
-    await send("b", { games: g(600, 40, 200) });
+    await send("b", { games: g(2, 2, 2) });
     // 入れ終えた人は欠席にできない
     expect((await send("a", { action: "absent", targetUserId: "b", absent: true })).status).toBe(409);
     const res = await send("a", { action: "absent", targetUserId: "c", absent: true });
     expect((await res.json()).status).toBe("completed");
-    expect([t.by("a").points, t.by("b").points, t.by("c").points]).toEqual([12, 9, null]);
+    expect([t.by("a").points, t.by("b").points, t.by("c").points]).toEqual([24, 3, null]); // 欠席を除いた2人の表（8・1）
     expect(t.by("c").rank).toBe(3);
   });
 
   test("欠席を取り消すと申告待ちに戻り、本人が3ゲームを入れると欠席が外れて計算し直す", async () => {
     const t = setup(["a", "b", "c", "d"], 1);
-    await send("a", { games: g(700, 0, 300) });
+    await send("a", { games: g(2, 2, 2) });
     await send("a", { action: "absent", targetUserId: "c", absent: true });
     await send("a", { action: "absent", targetUserId: "d", absent: true });
     expect((await send("b", { action: "absent", targetUserId: "d", absent: false })).status).toBe(200);
     expect(t.match().status).toBe("reporting");
-    await send("c", { games: g(900, 0, 900) });
+    await send("c", { games: g(1, 1, 1) });
     expect(t.by("c").absent).toBeUndefined();
-    await send("b", { games: g(600, 40, 200) });
+    await send("b", { games: g(3, 3, 3) });
     expect(t.match().status).toBe("reporting"); // d がまだ
-    await send("d", { games: g(1, 99, 1) });
+    await send("d", { games: g(4, 4, 4) });
     expect(t.match().status).toBe("completed");
     expect(t.by("c").rank).toBe(1);
   });
@@ -181,8 +183,8 @@ describe("欠席", () => {
 
 test("欠席で確定した3ゲームの卓の「来ていた」が承認されたら、申請の数は使わず申告待ちに戻り、本人が3ゲームを入れて決め直す", async () => {
   const t = setup(["a", "b", "c"], 1);
-  await send("a", { games: g(700, 0, 300) });
-  await send("b", { games: g(600, 40, 200) });
+  await send("a", { games: g(1, 1, 1) });
+  await send("b", { games: g(2, 2, 2) });
   await send("a", { action: "absent", targetUserId: "c", absent: true });
   expect(t.match().status).toBe("completed");
   expect((await send("c", { action: "redoRequest", points: 800 })).status).toBe(200);
@@ -193,7 +195,10 @@ test("欠席で確定した3ゲームの卓の「来ていた」が承認され�
   expect(t.match().players.map((p) => p.points)).toEqual([null, null, null]);
   expect(t.by("c").absent).toBeUndefined();
   expect(t.match(1).players.map((p) => p.lineUserId).sort()).toEqual(["x", "y"]);
-  const res = await send("c", { games: g(900, 0, 900) });
+  // 3人でやり直した順位を各自が入れ直す
+  await send("a", { games: g(2, 2, 2) });
+  await send("b", { games: g(3, 3, 3) });
+  const res = await send("c", { games: g(1, 1, 1) });
   expect((await res.json()).status).toBe("completed");
   expect([t.by("c").rank, t.by("a").rank, t.by("b").rank]).toEqual([1, 2, 3]);
   expect(t.match(1).players.map((p) => p.lineUserId).sort()).toEqual(["c", "x", "y"]);
@@ -241,10 +246,10 @@ describe("公開DTO", () => {
   test("新しい卓は threeGames。各人の3ゲームの値を返し、同点は誰の番でもない（tieRound だけ付く）", async () => {
     const t = setup(["a", "b", "c"], 1);
     expect(pub(t, "a")).toMatchObject({ threeGames: true });
-    await send("a", { games: g(700, 0, 100) });
-    expect(pub(t, "b").players.find((p) => p.displayName === "a")).toMatchObject({ games: g(700, 0, 100), points: null });
-    await send("b", { games: g(600, 0, 200) });
-    await send("c", { games: g(100, 90, 0) });
+    await send("a", { games: g(1, 2, 1) });
+    expect(pub(t, "b").players.find((p) => p.displayName === "a")).toMatchObject({ games: g(1, 2, 1), points: null });
+    await send("b", { games: g(2, 1, 1) });
+    await send("c", { games: g(3, 3, 3) });
     const m = pub(t, "a");
     expect(m).toMatchObject({ status: "tiebreak", tiebreakMine: false, threeGames: true });
     expect(m.players.filter((p) => "tied" in p).map((p) => [p.displayName, (p as { tieRound?: number }).tieRound])).toEqual([["a", 1], ["b", 1]]);

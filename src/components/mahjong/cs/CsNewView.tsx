@@ -140,7 +140,7 @@ export function CsNewView(props: CsNewViewProps) {
   // 自分の次の試合があるときは、戻った先は先頭（「あなたの卓」が見える位置）
   const back = () => { backTo.current = fromTile.current && !nextMine ? openId : null; setOpenId(null); };
   const actions = (e: Entry, ops: MatchOps, gold = false, onLime = false) => (
-    <MatchActions ops={ops} match={e.match} rules={rules} mine={e.match.matchId === myMatchId} demo={demo} busy={busy} reportLabel={reportLabel} gold={gold} mainClass={playful ? (onLime ? PLAY_BTN_ON_LIME : PLAY_BTN) : undefined}
+    <MatchActions ops={ops} match={e.match} rules={rules} mine={e.match.matchId === myMatchId} demo={demo} busy={busy} reportLabel={e.match.threeGames ? "順位を入れる" : reportLabel} gold={gold} mainClass={playful ? (onLime ? PLAY_BTN_ON_LIME : PLAY_BTN) : undefined}
       onInput={() => props.onInput(e.match)} onRedoRequest={() => props.onRedoRequest(e.match)} />
   );
 
@@ -632,7 +632,7 @@ function BandArt({ game, final }: { game: CsGame; final: boolean }) {
 }
 
 /**
- * ダーツの3ゲームの結果（各自が入れた値と、全員そろったあとの順位ポイントの合計）。順位がどう出たかを見せるための表。
+ * ダーツの3ゲームの結果（各自が入れた順位と、全員そろったあとの順位ポイントの合計）。順位がどう出たかを見せるための表。
  * 合計ptは全員そろうまで空（サーバーが points を入れない）。
  */
 function DartsGamesTable({ players }: { players: PubCsPlayer[] }) {
@@ -652,13 +652,13 @@ function DartsGamesTable({ players }: { players: PubCsPlayer[] }) {
           {players.map((p, i) => (
             <tr key={i} className="border-t border-[color:var(--eb-line)]">
               <th scope="row" className="max-w-[7em] truncate py-2 text-left font-bold">{p.displayName}</th>
-              {DARTS_GAME_FIELDS.map((f) => <td key={f.key} className={cell}>{p.absent ? "—" : p.games ? fmtPoints(p.games[f.key]) : "まだ"}</td>)}
+              {DARTS_GAME_FIELDS.map((f) => <td key={f.key} className={cell}>{p.absent ? "—" : p.games ? `${p.games[f.key]}位` : "まだ"}</td>)}
               <td className="py-2 pl-1 text-right font-bold tabular-nums">{p.absent ? "欠席" : p.points != null ? `${p.points}pt` : "—"}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="mt-2 text-[13px]" style={{ color: MUTED }}>CU＝カウントアップ、01＝残りの点（少ないほうが上）、CR＝クリケット。ゲームごとに1位4pt・2位3pt・3位2pt・4位1pt。</p>
+      <p className="mt-2 text-[13px]" style={{ color: MUTED }}>CU＝カウントアップ、01＝ゼロワン、CR＝クリケット。各ゲームの順位をリーグと同じ配点でptにして足します（同じ順位の人は平均）。</p>
     </section>
   );
 }
