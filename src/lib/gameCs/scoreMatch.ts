@@ -6,7 +6,7 @@
  * 欠席で確定した卓は、本人の申請（action: redoRequest）を同卓の欠席でなかった人が承認（redoApprove）したときだけ評価し直す
  *（src/lib/gameCs/absent.ts の applyRedo。決勝が未確定に戻ったら大会を進行中に戻す）。
  * 並行申告の取りこぼしを防ぐため transaction 内で更新する。麻雀は /api/mahjong/cs/match。
- * ダーツだけ: 1試合＝3ゲーム。{ games: { countUp, zeroOne, cricket } } を送り、全員そろうと順位ポイントの合計が points に入る
+ * ダーツだけ: 1試合＝3ゲーム。{ games: { countUp, zeroOne, cricket } }（各ゲームの自分の順位）を送り、全員そろうと順位ポイントの合計が points に入る
  *（src/lib/gameCs/dartsGames.ts）。同点は追加スローの値ではなく、卓の欠席でない誰かが { action: "pick", targetIndex } で上になる人を選ぶ。
  * points だけで申告が始まっている卓（旧形式）は今までどおり1つの数と追加スロー。ポーカーはこの分岐を通らない。
  */
@@ -26,6 +26,8 @@ import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent } from "@/types";
 
 const MAX_POINTS = 1_000_000;
+// 古い画面（点数を送る）からも来るので、更新を促す
+const DARTS_RANK_ERROR = "3ゲームの順位を選んでください。点数を入れる画面が出ているときは、画面を更新してください";
 
 export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRules): Promise<NextResponse> {
   try {
@@ -44,11 +46,11 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
       return NextResponse.json({ error: "csEventId が不正です" }, { status: 400 });
     }
     if (typeof matchId !== "string" || !matchId) return NextResponse.json({ error: "matchId は必須です" }, { status: 400 });
-    // ダーツだけ: 3ゲームの値と、同点で上になる人を選ぶ操作
+    // ダーツだけ: 3ゲームの順位と、同点で上になる人を選ぶ操作
     const darts = rules.game === "darts";
     const pickAction = darts && body?.action === "pick";
     const games = darts && body?.games !== undefined ? parseDartsGames(body.games) : undefined;
-    if (games === null) return NextResponse.json({ error: "3ゲームの点数は、どれも0〜1,000,000の整数で入力してください" }, { status: 400 });
+    if (games === null) return NextResponse.json({ error: DARTS_RANK_ERROR }, { status: 400 });
     const points = Number(body?.points);
     // 申請（redoRequest）の値は、追加勝負を出さずに欠席にされた人（持ち点あり）には要らない。送られたときだけ確かめる
     const needsPoints = redoAction ? redoAction === "redoRequest" && body?.points !== undefined : !auto && !absentAction && !pickAction && !games;
@@ -140,6 +142,8 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
             ? { ...p, tiebreakPoints: [...(p.tiebreakPoints ?? []).slice(0, level - 1), p === target ? 1 : 0] } : p));
         } else if (games) {
           if (!gamesTable) return { status: 409 as const, error: "この試合は合計点を1つ入れる形で始まっています。画面を更新してください" };
+          // 順位は卓の席の数まで
+          if (Object.values(games).some((v) => v > match.players.length)) return { status: 400 as const, error: DARTS_RANK_ERROR };
           if (me.absent) {
             // 欠席にされた本人が申告: 欠席を外す（下の me.absent の分岐と同じ扱い）
             selfReturn = true;
@@ -148,7 +152,7 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
           match.players = match.players.map((p) => (p === me ? { ...present(p), dartsGames: games } : p));
         } else if (gamesTable && match.players.some((p) => p.dartsGames)) {
           // 3ゲームで入れ始めた卓に、古い画面から1つの数が来た
-          return { status: 409 as const, error: "この試合は3ゲームの点数を入れます。画面を更新してください" };
+          return { status: 409 as const, error: "この試合は3ゲームの順位を入れます。画面を更新してください" };
         } else if (me.absent) {
           if (match.status === "tiebreak" && me.points != null) {
             // 追加勝負の値を出さずに欠席にされた人: 持ち点は書き直させない。今の回の値を出せば欠席が外れる

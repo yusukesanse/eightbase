@@ -363,7 +363,7 @@ export interface MahjongCsMatchPlayer {
   rank: number | null;
   /** 同点の追加勝負の値（1回目・2回目…）。麻雀（新方式）は同点の人が選んだ着順 */
   tiebreakPoints?: number[];
-  /** ダーツCSだけ: 3ゲームの値（src/lib/gameCs/dartsGames.ts）。卓の全員がそろうと順位ポイントの合計が points に入る */
+  /** ダーツCSだけ: 3ゲームそれぞれの自分の順位（src/lib/gameCs/dartsGames.ts）。卓の全員がそろうと順位ポイントの合計が points に入る */
   dartsGames?: { countUp: number; zeroOne: number; cricket: number };
   /** 欠席（同卓の人が押す）。その卓で最下位になり、値が無くても卓の確定を妨げない */
   absent?: boolean;
