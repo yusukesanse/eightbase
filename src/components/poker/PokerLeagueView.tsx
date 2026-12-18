@@ -114,8 +114,9 @@ export function PokerLeagueView() {
         </GlassCard>
       )}
 
+      {/* 5つのタブは等幅だと「ルール/約款」が切れるので、幅を文字数なりにする（幅360pxでも収まる。この並びだけ） */}
       <SegmentedTabs
-        className="mb-4"
+        className="mb-4 !gap-0.5 [&>button]:flex-auto [&>button]:px-0.5"
         size="md"
         value={subTab}
         onChange={(id) => setSubTab(id as SubTab)}
