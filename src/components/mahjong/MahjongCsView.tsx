@@ -124,6 +124,8 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
           await load();
           return;
         }
+        // 半荘ごとの持ち点を送れたら、その試合の下書きは消す（申告済みの値はサーバーから出る）
+        if (body.hanchanPoints) try { sessionStorage.removeItem(`csHanchanDraft:${matchId}`); } catch { /* 消せなくても困らない */ }
         // シートを閉じるのは取り直しのあと（先に閉じると、更新前の表示が1〜2秒見える）。その間は busy で送信できない
         await load();
         setInputMatch(null);
@@ -752,6 +754,10 @@ function CsInputSheet({
         onReport={(tieRank) => onReport({ tieRank, tiebreakRound: match.tiebreakRound, expectedStatus: "tiebreak" })} />
     );
   }
+  // 麻雀の半荘が複数の卓（「来ていた」申請は今までどおり1つの数。承認されたらここから半荘ごとの持ち点を入れる）
+  if (iAmIn && manual && rules.game === "mahjong" && (match.hanchanCount ?? 1) > 1 && !request) {
+    return <HanchanSheet match={match} count={match.hanchanCount!} advancement={advancement} busy={busy} error={error} onClose={onClose} onReport={onReport} />;
+  }
   // ダーツの3ゲームの卓（「来ていた」申請は今までどおり1つの数）
   if (iAmIn && match.threeGames && !request) {
     return <DartsGamesSheet match={match} final={round?.type === "final"} advancement={advancement} busy={busy} error={error} onClose={onClose} onReport={onReport} />;
@@ -892,6 +898,66 @@ function TieRankSheet({ match, busy, error, onClose, onReport }: {
       <div className="mt-6 flex gap-2">
         <Button variant="ghost" onClick={onClose}>キャンセル</Button>
         <Button variant="primary" onClick={() => onReport(picked!)} disabled={picked === null || busy} loading={busy}>申告する</Button>
+      </div>
+    </BottomSheet>
+  );
+}
+
+/**
+ * 麻雀の半荘が複数の卓のシート: 半荘ごとの最終持ち点を回数ぶん入れて、まとめて送る（着順は全員そろった時点で合計 → 連対数から自動）。
+ * 申告前の入力はシートを閉じても残す（同じ端末のこのタブの間だけ。申告済みなら申告した値を出す）。キーボードは欄を押したときだけ出す。
+ */
+function HanchanSheet({ match, count, advancement, busy, error, onClose, onReport }: {
+  match: PubCsMatch; count: number; advancement: string | null; busy: boolean; error: string | null;
+  onClose: () => void; onReport: (body: ReportBody) => void;
+}) {
+  type Row = { abs: string; sign: 1 | -1 };
+  const me = match.players.find((p) => p.isMe);
+  const draftKey = `csHanchanDraft:${match.matchId}`;
+  const [rows, setRowsState] = useState<Row[]>(() => {
+    let draft: unknown = [];
+    if (me?.hanchanPoints) draft = me.hanchanPoints.map((v) => ({ abs: String(Math.abs(v)), sign: v < 0 ? -1 : 1 }));
+    else try { draft = JSON.parse(sessionStorage.getItem(draftKey) ?? "[]"); } catch { /* 読めなければ空から */ }
+    const list = Array.isArray(draft) ? draft as Partial<Row>[] : [];
+    return Array.from({ length: count }, (_, i) => ({ abs: /^\d+$/.test(String(list[i]?.abs ?? "")) ? String(list[i]!.abs) : "", sign: list[i]?.sign === -1 ? -1 : 1 }));
+  });
+  const setRow = (i: number, patch: Partial<Row>) => {
+    const next = rows.map((r, k) => (k === i ? { ...r, ...patch } : r));
+    setRowsState(next);
+    try { sessionStorage.setItem(draftKey, JSON.stringify(next)); } catch { /* 保存できなくても入力は続けられる */ }
+  };
+  const values = rows.map((r) => (Number(r.abs) === 0 ? 0 : r.sign * Number(r.abs)));
+  const valid = rows.every((r) => r.abs !== "" && Number(r.abs) % 100 === 0 && Number(r.abs) <= 200000);
+  return (
+    <BottomSheet open title={`${match.label} の結果`} onClose={onClose}>
+      <p className="mb-3 text-[14px] text-[color:var(--eb-ink-muted)]">
+        この卓は半荘{count}回です。半荘ごとの自分の最終持ち点を入れます（他の人の分は各自が申告）。着順は持ち点の合計から自動で決まります。{advancement ?? ""}
+      </p>
+      <p className="mb-3 text-[14px] font-bold text-[color:var(--eb-ink)]">画面を閉じても、入れた数字は残ります（「申告する」を押すまで送られません）。</p>
+      {rows.map((r, i) => (
+        <div key={i} className="mb-3">
+          <label htmlFor={`hanchan-${i}`} className="mb-1 block text-[15px] font-bold text-[color:var(--eb-ink)]">第{i + 1}半荘の最終持ち点</label>
+          <div className="flex items-center gap-2.5">
+            <PointsSignToggle sign={r.sign} onChange={(sign) => setRow(i, { sign })} />
+            <div className="flex h-14 flex-1 items-center rounded-2xl border border-[color:var(--eb-line)] bg-white px-4">
+              <input id={`hanchan-${i}`} type="text" inputMode="numeric" value={r.abs} placeholder="25000"
+                onChange={(e) => setRow(i, { abs: e.target.value.replace(/[^\d]/g, "") })}
+                className="w-full min-w-0 flex-1 border-0 bg-transparent text-right text-[26px] font-bold tabular-nums text-[color:var(--eb-ink)] outline-none" />
+              <span className="ml-2 shrink-0 text-[14px] font-bold text-[color:var(--eb-ink-muted)]">点</span>
+            </div>
+          </div>
+        </div>
+      ))}
+      <p className="text-[15px] font-bold text-[color:var(--eb-ink)]">
+        合計 <span className="tabular-nums">{valid ? values.reduce((s, v) => s + v, 0).toLocaleString("en-US") : "—"}</span> 点
+      </p>
+      <p className="mt-1.5 text-[12px] text-[color:var(--eb-ink-muted)]">100点単位（半荘ごとに同卓4人の合計が100,000点）。マイナス（箱下）は左の「−」を選択。</p>
+      <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">{FINAL_NOTE}</p>
+      {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
+      <div className="mt-6 flex gap-2">
+        <Button variant="ghost" onClick={onClose}>キャンセル</Button>
+        <Button variant="primary" disabled={!valid || busy} loading={busy}
+          onClick={() => onReport({ hanchanPoints: values, expectedStatus: match.status })}>申告する</Button>
       </div>
     </BottomSheet>
   );

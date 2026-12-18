@@ -7,9 +7,10 @@ import { FieldValue } from "firebase-admin/firestore";
 import { getDb } from "@/lib/firebaseAdmin";
 import { checkAdminAuth } from "@/lib/adminAuth";
 import { validateCsMatch, isRoundComplete, advanceCsRound } from "@/lib/mahjongCs";
-import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
+import { afterMatchCompleted, downstreamReported, hasResult } from "@/lib/mahjongCsBracket";
+import { HANCHAN_MAX, hanchanCountOf } from "@/lib/gameCs/mahjongHanchan";
 import { isManualCs } from "@/lib/mahjongCsEntry";
-import { asAbsent, cutsFor, evaluateScoreMatch, podiumOf, present, withPoints } from "@/lib/gameCsMatch";
+import { asAbsent, cutsFor, dropTiebreak, evaluateScoreMatch, podiumOf, present, withPoints } from "@/lib/gameCsMatch";
 import { settleWinner, winnerPodium } from "@/lib/gameCsWinnerMatch";
 import { writeAuditLog } from "@/lib/auditLog";
 import type { GameCsRules } from "@/lib/gameCsRules";
@@ -28,6 +29,11 @@ type Ctx = { params: Promise<{ csEventId: string }> };
  *  { action: "editMatch", matchId, winnerId }（勝った人を申告する種目＝ビリヤード。食い違い・相手待ちの卓も確定できる）
  *      … 指定試合の結果を管理者が上書き確定。新方式は後続ラウンドを保持して札の席を再充填
  *        （次の卓が申告済みなら409）。旧方式は以降のラウンドを破棄して整合を取り直す。
+ *  { action: "setHanchan", matchId, count, clear? }（麻雀の新方式・進行中だけ。申告が入っている卓は clear: true が要る＝画面で「申告が消えます」を確かめた）
+ *      … その試合の半荘の回数（1〜4）を決める。席がまだ埋まっていない卓でも変えられる。
+ *        申告が入っている卓で変えると、その卓の申告（持ち点・半荘ごとの持ち点・選んだ着順・着順）を消して申告待ちに戻す（欠席の印は残す）。
+ *        確定済みの卓と、次の卓に結果が入っている卓は 409。「編成に戻す」と回数は消える（1回に戻る）。
+ *        半荘が複数の試合の editMatch は、各人の「持ち点の合計」と着順を入れる（合計は 100,000 × 回数。半荘ごとの値は消える）。
  *      … 結果を入れた人の欠席は外れる。editMatch に absentUserIds: [lineUserId] を付けると、その人たちは値なし・欠席のまま確定する
  *        （results には欠席でない人だけ入れる。麻雀は合計を見ない。ビリヤードは欠席でない方が勝者で winnerId は要らない）。新方式だけ。
  */
@@ -67,6 +73,47 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
       if (out.status !== 200) return NextResponse.json({ error: out.error }, { status: out.status });
       await writeAuditLog({ eventType: out.eventType, actor: admin, target: {}, meta: { csEventId } });
       return NextResponse.json({ success: true });
+    }
+
+    if (action === "setHanchan") {
+      const matchId: unknown = body?.matchId;
+      const count: unknown = body?.count;
+      if (rules.game !== "mahjong") return NextResponse.json({ error: "半荘の回数は麻雀のCSだけ設定できます" }, { status: 409 });
+      if (typeof matchId !== "string" || typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > HANCHAN_MAX) {
+        return NextResponse.json({ error: `半荘の回数は1〜${HANCHAN_MAX}回で選んでください` }, { status: 400 });
+      }
+      const out = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) return { status: 404 as const, error: "CSが見つかりません" };
+        const event = snap.data() as MahjongCsEvent;
+        if (!isManualCs(event)) return { status: 409 as const, error: "旧形式のCSは変更できません" };
+        if (event.status !== "running") return { status: 409 as const, error: "進行中のCSだけ変更できます" };
+        const rounds = structuredClone(event.rounds ?? []);
+        const match = rounds.flatMap((r) => r.matches).find((m) => m.matchId === matchId);
+        if (!match) return { status: 404 as const, error: "対象の試合が見つかりません" };
+        if (match.status === "completed") return { status: 409 as const, error: "確定済みの試合は変えられません" };
+        if (downstreamReported(rounds, matchId)) return { status: 409 as const, error: "次の卓に結果が入っているため変えられません" };
+        const from = hanchanCountOf(match);
+        // 回数が変わると入っている申告は使えない（個数が合わない）ので、まとめて消して申告待ちに戻す
+        const cleared = hasResult(match);
+        // 画面が古いまま（確認に「申告が消えます」と出ていない）送られた変更では消さない。取り直して選び直してもらう
+        if (cleared && body?.clear !== true) return { status: 409 as const, error: "申告が入っています。もう一度選んでください" };
+        if (cleared) {
+          match.players = match.players.map((p) => {
+            const { hanchanPoints: _hanchanPoints, ...rest } = dropTiebreak(p);
+            return { ...rest, points: null, rank: null };
+          });
+          match.status = "reporting";
+        }
+        // 1回は未設定に戻す（今までの卓と同じ形）
+        if (count === 1) delete match.hanchanCount; else match.hanchanCount = count;
+        tx.update(ref, { rounds, updatedAt: now });
+        return { status: 200 as const, from, cleared };
+      });
+      if (out.status !== 200) return NextResponse.json({ error: out.error }, { status: out.status });
+      // cleared＝入っていた申告を消した
+      await writeAuditLog({ eventType: "cs.hanchanSet", actor: admin, target: {}, meta: { csEventId, matchId, from: out.from, count, cleared: out.cleared } });
+      return NextResponse.json({ success: true, cleared: out.cleared });
     }
 
     if (action === "editMatch") {
@@ -183,11 +230,10 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
         || r?.rank == null || r.rank === "")) {
         return NextResponse.json({ error: "点数と順位をすべて入力してください" }, { status: 400 });
       }
-      if (results.some((r) => {
-        const points = Number(r?.points);
-        return !Number.isInteger(points) || points % 100 !== 0 || points < -200000 || points > 200000;
-      })) {
-        return NextResponse.json({ error: "点数は100点単位の整数で入力してください" }, { status: 400 });
+      // 範囲は卓の半荘の回数ぶん（卓を読んでから確かめる）。ここでは100点単位の整数かだけ
+      const POINTS_ERROR = "点数は100点単位の整数で入力してください";
+      if (results.some((r) => !Number.isInteger(Number(r?.points)) || Number(r?.points) % 100 !== 0)) {
+        return NextResponse.json({ error: POINTS_ERROR }, { status: 400 });
       }
       const byId = new Map<string, { points: number; rank: number }>(
         results.map((r) => [String(r?.lineUserId), { points: Number(r?.points), rank: Number(r?.rank) }])
@@ -217,6 +263,9 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
         if (isManualCs(event) && match.players.length < 4) {
           return { status: 409 as const, error: "この卓はまだ全員そろっていません" };
         }
+        // 半荘が複数の試合は「持ち点の合計」を入れる: 範囲と合計は回数ぶん。旧方式は回数を持たない（常に1）
+        const count = isManualCs(event) ? hanchanCountOf(match) : 1;
+        if ([...byId.values()].some((r) => Math.abs(r.points) > 200000 * count)) return { status: 400 as const, error: POINTS_ERROR };
         if (absentIds.size > 0 && !isManualCs(event)) return { status: 409 as const, error: "旧形式のCSでは欠席を指定できません" };
         if ([...absentIds].some((id) => !match.players.some((p) => p.lineUserId === id))) return NOT_IN_MATCH;
         if (match.players.some((p) => !absentIds.has(p.lineUserId) && !byId.has(p.lineUserId))) {
@@ -237,9 +286,11 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
             const r = byId.get(p.lineUserId)!;
             return { ...present(p), points: r.points, rank: r.rank };
           });
-          const v = validateCsMatch(match.players);
+          const v = validateCsMatch(match.players, 100000 * count);
           if (!v.ok) return { status: 400 as const, error: v.error };
         }
+        // 管理者が入れた合計を正とする: 半荘ごとの値は残さない（合計と食い違う値を画面に出さない）
+        match.players = match.players.map(({ hanchanPoints: _hanchanPoints, ...p }) => p);
         match.status = "completed";
 
         if (isManualCs(event)) {

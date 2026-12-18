@@ -365,6 +365,8 @@ export interface MahjongCsMatchPlayer {
   tiebreakPoints?: number[];
   /** ダーツCSだけ: 3ゲームそれぞれの自分の順位（src/lib/gameCs/dartsGames.ts）。卓の全員がそろうと順位ポイントの合計が points に入る */
   dartsGames?: { countUp: number; zeroOne: number; cricket: number };
+  /** 麻雀CSの半荘が複数の卓だけ: 半荘ごとの最終持ち点（src/lib/gameCs/mahjongHanchan.ts）。points はその合計 */
+  hanchanPoints?: number[];
   /** 欠席（同卓の人が押す）。その卓で最下位になり、値が無くても卓の確定を妨げない */
   absent?: boolean;
   /** 欠席を押した人の lineUserId。欠席のまま勝ち上がって次の卓でも欠席になった人は "carried" */
@@ -384,6 +386,8 @@ export interface MahjongCsMatch {
   advanceCount?: number;   // 未設定ならラウンドの値を使う
   /** 確定時に計算した卓と順番。麻雀だけ（これが入る前に確定したCSには無い） */
   place?: MahjongCsPlace;
+  /** この試合の半荘の回数（1〜4）。未設定＝1回。麻雀の新方式だけ。管理者が進行中に卓ごとに選ぶ */
+  hanchanCount?: number;
   /** 勝者の申告（申告者の lineUserId → 勝ったと申告した人）。ビリヤードだけ */
   claims?: Record<string, string>;
   /**

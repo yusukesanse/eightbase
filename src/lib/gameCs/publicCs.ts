@@ -12,6 +12,7 @@ import { absenteeRedoBlocked, redoApprovers, redoRequestBlocked, waitingUpstream
 import { cutsFor, evaluateCsMatch, evaluateMahjongMatch, legacyPoints, present, sameTieGroup, tieRankOptions } from "@/lib/gameCsMatch";
 import { legacyWinRank } from "@/lib/gameCsWinnerMatch";
 import { isLegacyDartsMatch, type DartsGames } from "@/lib/gameCs/dartsGames";
+import { hanchanCountOf } from "@/lib/gameCs/mahjongHanchan";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent } from "@/types";
 
@@ -37,7 +38,7 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
   }
   const seedIds = new Set(event.entrants.filter((e) => e.seed).map((e) => e.lineUserId));
   const player = (
-    p: { lineUserId: string; displayName: string; pictureUrl?: string; points?: number | null; rank?: number | null; absent?: boolean; dartsGames?: DartsGames },
+    p: { lineUserId: string; displayName: string; pictureUrl?: string; points?: number | null; rank?: number | null; absent?: boolean; dartsGames?: DartsGames; hanchanPoints?: number[] },
     claims?: Record<string, string>,
     tiebreakPending = false,
     tie: { tied?: boolean; values?: number[]; round?: number } = {},
@@ -63,6 +64,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
       ...(tie.values?.length ? { tiebreakValues: tie.values } : {}),
       // ダーツの3ゲームの値（卓の全員に見せる。自動で出た順位の根拠）と、同点の人の今の回（「選ぶ」に付けて送る）
       ...(p.dartsGames ? { games: p.dartsGames } : {}),
+      // 麻雀の半荘が複数の卓だけ: 半荘ごとの持ち点（卓の全員に見せる。合計と連対数の根拠）。持つのは麻雀の選手だけ
+      ...(p.hanchanPoints ? { hanchanPoints: p.hanchanPoints } : {}),
       ...(tie.round ? { tieRound: tie.round } : {}),
       // 勝者申告: 申告済みかだけ返す（誰を勝者にしたかは返さない）
       ...(winner && manual ? { claimed: claims?.[p.lineUserId] != null } : {}),
@@ -135,7 +138,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
         const tiebreakMine = !!level;
         const myTiebreakValue = level ? m.players.find((p) => p.lineUserId === userId)?.tiebreakPoints?.[level - 1] : undefined;
         // 麻雀（新方式）: 全員そろったのに合計が100,000点でない卓は、その合計を卓の全員に見せる
-        const total = mahjong && m.status === "reporting" ? evaluateMahjongMatch(m.players).total : undefined;
+        const mismatch = mahjong && m.status === "reporting" ? evaluateMahjongMatch(m.players) : undefined;
+        const total = mismatch?.total;
         return {
           matchId: m.matchId, label: m.label, status: m.status, players: m.players.map((p) => player(p, m.claims,
             // 自分と同じ同点の組で、今の回をまだ出していない人（自分が欠席にできる相手）
@@ -170,6 +174,9 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
             ...(mahjong ? { tieRankOptions: tieRankOptions(tb!, userId) } : {}),
           } : {}),
           ...(total !== undefined ? { totalMismatch: total } : {}),
+          // 麻雀の半荘が複数の卓だけ: 回数と、合計が合わない半荘（1始まり）。他種目・1回の卓の応答にはキーを足さない
+          ...(mahjong && hanchanCountOf(m) > 1 ? { hanchanCount: hanchanCountOf(m) } : {}),
+          ...(mismatch?.hanchan !== undefined ? { totalMismatchHanchan: mismatch.hanchan } : {}),
           // 前の卓の「来ていた」申請が承認待ちで、この卓の申告を止めている（誰の申請かは出さない。真偽値だけ）
           ...(manual && m.status !== "completed" && waitingUpstreamRedo(event, event.rounds, m) ? { waitingUpstreamRedo: true } : {}),
           // 欠席で確定した卓に、欠席にされた本人が「来ていた」と申請できるか（管理者が欠席にした人・申請がすでにある卓は不可）。本人にだけ返す

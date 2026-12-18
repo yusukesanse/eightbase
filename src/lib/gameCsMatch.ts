@@ -8,6 +8,7 @@
  * 「同点の人の中での着順」を選ぶ。選んだ着順を追加勝負の値として持つ（小さいほうが上。重なったらその人たちだけ選び直す）。
  */
 import { MAHJONG_TABLE_TOTAL, type MahjongCsMatchPlayer } from "@/types";
+import { hanchanMismatch, hanchanRentai, sumOf } from "@/lib/gameCs/mahjongHanchan";
 
 type P = MahjongCsMatchPlayer;
 
@@ -94,13 +95,36 @@ export function evaluateScoreMatch(all: P[], cuts: number[], pickRank = false): 
  * 4人そろって合計が100,000点でなければ確定せず、申告待ちのまま合計（total）を返す。
  * 同点はどの着順でも、同点の人が着順を選ぶまで確定しない（境目は 1-2・2-3・3-4 のすべて）。
  */
-export function evaluateMahjongMatch(players: P[]): ScoreMatchResult & { total?: number } {
+export function evaluateMahjongMatch(players: P[]): ScoreMatchResult & { total?: number; hanchan?: number } {
+  // 半荘が複数の卓（誰かが半荘ごとの持ち点を持つ）は別の判定
+  const n = Math.max(0, ...players.map((x) => x.hanchanPoints?.length ?? 0));
+  if (n > 0) return evaluateHanchanMatch(players, n);
   // 欠席者がいる卓は合計を確かめない（欠席者は持ち点なしの最下位。points が空なのでここを通らない）
   if (players.length === 4 && players.every((x) => x.points != null)) {
     const total = players.reduce((s, x) => s + (x.points as number), 0);
     if (total !== MAHJONG_TABLE_TOTAL) return { status: "reporting", players: players.map(dropTiebreak), tiebreakIds: [], tiebreakLevel: {}, total };
   }
   return evaluateScoreMatch(players, [1, 2, 3], true);
+}
+
+/**
+ * 半荘が複数の卓の判定（src/lib/gameCs/mahjongHanchan.ts）。申告した人の points は持ち点の合計。
+ * 4人とも値があれば半荘ごとに合計100,000点を確かめ、合わなければ申告待ちのまま、その半荘（hanchan・1始まり）と合計（total）を返す。
+ * 順位は 合計 → 連対数 → 着順決め。合計は100点単位・連対数は4以下なので「合計＋連対数」を1つの値にして今の判定に通し、返す前に合計へ戻す。
+ * 値が points だけの人（半荘ごとの値が無い・個数が違う）がいる卓は確定させない。
+ */
+function evaluateHanchanMatch(players: P[], n: number): ScoreMatchResult & { total?: number; hanchan?: number } {
+  const waiting = (extra: { total?: number; hanchan?: number } = {}) =>
+    ({ status: "reporting" as const, players: players.map(dropTiebreak), tiebreakIds: [], tiebreakLevel: {}, ...extra });
+  if (players.some((x) => (x.points != null ? x.hanchanPoints?.length !== n : !x.absent))) return waiting();
+  const lists = players.map((x) => (x.points != null ? x.hanchanPoints : undefined));
+  if (players.length === 4 && lists.every((l) => l)) {
+    const bad = hanchanMismatch(lists as number[][]);
+    if (bad) return waiting({ total: bad.total, hanchan: bad.index });
+  }
+  const rentai = hanchanRentai(lists);
+  const ev = evaluateScoreMatch(players.map((x, i) => (lists[i] ? { ...x, points: sumOf(lists[i]!) + rentai[i] } : x)), [1, 2, 3], true);
+  return { ...ev, players: ev.players.map((x) => (x.points != null && x.hanchanPoints ? { ...x, points: sumOf(x.hanchanPoints) } : x)) };
 }
 
 /** 種目に合った1卓の判定（公開DTOと申告で同じものを使う）。 */
@@ -118,8 +142,8 @@ export function tieRankOptions(result: ScoreMatchResult, lineUserId: string): nu
 }
 
 /** 麻雀の合計不一致の案内（申告の応答と画面で同じ文）。 */
-export const mahjongTotalMessage = (total: number) =>
-  `合計が ${total.toLocaleString("en-US")} 点です。10万点になるよう入れ直してください`;
+export const mahjongTotalMessage = (total: number, hanchan?: number) =>
+  `${hanchan ? `第${hanchan}半荘の` : ""}合計が ${total.toLocaleString("en-US")} 点です。10万点になるよう入れ直してください`;
 
 /** level 回目（1始まり）の追加勝負の値を入れる。それより後の回は捨てる（入れ直し）。 */
 export function withTiebreak(players: P[], lineUserId: string, level: number, value: number): P[] {

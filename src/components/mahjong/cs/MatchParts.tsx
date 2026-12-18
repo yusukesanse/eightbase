@@ -162,7 +162,7 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
       )}
       {redoAsk && (
         <BottomSheet open title="来ていたことを申請する" onClose={() => setRedoAsk(false)}>
-          <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">{w("同卓の人が承認すると、")}{pickRank ? "着順選び" : rules.tiebreakLabel}からやり直します</p>
+          <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">{w("同卓の人が承認すると、")}{ops.me?.points == null ? "欠席が外れます。そのあと、半荘ごとの持ち点を申告してください" : `${pickRank ? "着順選び" : rules.tiebreakLabel}からやり直します`}</p>
           <div className="mt-6 flex gap-2">
             <Button variant="secondary" onClick={() => setRedoAsk(false)}>戻る</Button>
             <Button variant="primary" disabled={busy} onClick={async () => { await onRedoRequest?.(); setRedoAsk(false); }}>申請する</Button>
@@ -175,7 +175,7 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
       )}
       {/* 麻雀（新方式）: 確定を止めている理由は、対象でない人にも見せる */}
       {!done && match.totalMismatch != null && (
-        <p role="alert" className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">{mahjongTotalMessage(match.totalMismatch)}</p>
+        <p role="alert" className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">{mahjongTotalMessage(match.totalMismatch, match.totalMismatchHanchan)}</p>
       )}
       {!done && match.rankConflict && (
         <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">着順が重なっています。同点の人は着順を選び直してください</p>

@@ -61,7 +61,8 @@ export function matchOps({ match, round, next, manual, rules, running, own, hide
   const absentPick = me?.absent === true && tiebreak && !winner && me.points != null;
   const meAbsent = me?.absent === true && !absentPick && (redo || (!hideReport && !done && canReport));
   // 確定済みの卓で持ち点が残っている人は、値を添えずに申請する（勝者を申告する種目は確定時に points が入るので見ない）
-  const redoNoValue = redo && !winner && me?.points != null;
+  // 麻雀の半荘が複数の卓も値を添えない（承認されたら半荘ごとの持ち点を入れる。サーバーも値を受け取らない）
+  const redoNoValue = redo && !winner && (me?.points != null || (match.hanchanCount ?? 1) > 1);
   const third = round.type === "third";
   const final = round.type === "final" || !next;
   const passCount = passCountOf(match, round, manual);

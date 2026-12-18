@@ -21,6 +21,8 @@ export interface PubCsPlayer {
   tiebreakValues?: number[];
   /** ダーツの3ゲームの値（入れた人だけ） */
   games?: { countUp: number; zeroOne: number; cricket: number };
+  /** 麻雀の半荘が複数の卓: 半荘ごとの持ち点（入れた人だけ。points はその合計） */
+  hanchanPoints?: number[];
   /** ダーツの3ゲームの卓で同点の人: 今の回（「選ぶ」に付けて送る） */
   tieRound?: number;
 }
@@ -51,6 +53,10 @@ export interface PubCsMatch {
   tieRankOptions?: number[];
   /** 麻雀（新方式）: 全員そろったのに合計が100,000点でない卓の合計 */
   totalMismatch?: number;
+  /** 麻雀（新方式）: 半荘が複数の卓の回数（2〜4）。無ければ1回＝1つの持ち点を入れる今までの形 */
+  hanchanCount?: number;
+  /** 麻雀（新方式）: 合計が合わない半荘（1始まり）。半荘が複数の卓だけ */
+  totalMismatchHanchan?: number;
   /** 麻雀（新方式）: 選んだ着順が重なって選び直しになっている */
   rankConflict?: boolean;
   /** 欠席で確定した卓に、欠席にされた本人が「来ていた」と申請できる（次の卓に申告が入るまで）。本人にだけ返る */
@@ -80,7 +86,7 @@ export interface PubCsEvent {
   rounds: PubCsRound[];
 }
 
-export type ReportBody = { points?: number; games?: NonNullable<PubCsPlayer["games"]>; targetName?: string; rank?: number; tieRank?: number; winner?: "me" | "opponent"; auto?: boolean; expectedStatus?: PubCsMatch["status"]; tiebreakRound?: number;
+export type ReportBody = { points?: number; hanchanPoints?: number[]; games?: NonNullable<PubCsPlayer["games"]>; targetName?: string; rank?: number; tieRank?: number; winner?: "me" | "opponent"; auto?: boolean; expectedStatus?: PubCsMatch["status"]; tiebreakRound?: number;
   /** 欠席: 同卓の人を卓の中の並び位置で指す（画面は相手の ID を持たない） */
   action?: "absent" | "pick" | "redoRequest" | "redoWithdraw" | "redoApprove" | "redoReject"; targetIndex?: number; absent?: boolean;
   /** 承認・却下: 画面で見ていた申請の時刻（差し替えられた申請を承認しない） */

@@ -110,7 +110,8 @@ export function applyRedo(
     if (blocked) return { status: 409, error: blocked };
     if (request && request.lineUserId !== userId) return { status: 409, error: "この卓にはすでに申請があります" };
     // 追加勝負の値を出さずに欠席にされた人は持ち点が残っているので、値は要らない（承認されたら追加勝負に戻る）
-    const needsValue = value.claim === undefined && me.points == null;
+    // 麻雀の半荘が複数の卓も値は要らない（1つの数では入れられない。承認されたら本人が半荘ごとの持ち点を入れる）。送られても使わない
+    const needsValue = value.claim === undefined && me.points == null && (match.hanchanCount ?? 1) === 1;
     if (needsValue && value.points === undefined) return { status: 400, error: "自分の結果を入力してください" };
     const next: RedoRequest = {
       lineUserId: userId, requestedAt: now,

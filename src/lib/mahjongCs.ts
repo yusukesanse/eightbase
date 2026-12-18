@@ -18,7 +18,7 @@ import {
 } from "@/types";
 
 /** CS1試合の申告バリデーション（順位重複なし・整数・4人卓は合計100,000・点数と順位の整合）。 */
-export function validateCsMatch(players: MahjongCsMatchPlayer[]): { ok: boolean; error?: string } {
+export function validateCsMatch(players: MahjongCsMatchPlayer[], tableTotal: number = MAHJONG_TABLE_TOTAL): { ok: boolean; error?: string } {
   const n = players.length;
   if (players.some((p) => p.points === null || p.rank === null)) return { ok: false, error: "未入力があります" };
   if (players.some((p) => !Number.isInteger(p.points as number))) return { ok: false, error: "点数は整数で入力してください" };
@@ -28,8 +28,8 @@ export function validateCsMatch(players: MahjongCsMatchPlayer[]): { ok: boolean;
   }
   if (n === 4) {
     const total = players.reduce((s, p) => s + (p.points as number), 0);
-    if (total !== MAHJONG_TABLE_TOTAL) {
-      return { ok: false, error: `4人卓の合計は${MAHJONG_TABLE_TOTAL.toLocaleString()}点にしてください（現在 ${total.toLocaleString()}）` };
+    if (total !== tableTotal) {
+      return { ok: false, error: `4人卓の合計は${tableTotal.toLocaleString()}点にしてください（現在 ${total.toLocaleString()}）` };
     }
   }
   for (const a of players) {
