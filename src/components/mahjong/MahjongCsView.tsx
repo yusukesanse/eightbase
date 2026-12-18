@@ -5,7 +5,6 @@ import { Avatar } from "@/components/ui/LineContact";
 import { BottomSheet } from "@/components/ui/Sheet";
 import { isDevLoginEnabled } from "@/lib/env";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
-import { PointsSignToggle } from "@/components/mahjong/leagueShared";
 import { Button, GlassCard, StatusPill } from "@/components/ui/eb";
 import { CS_RULES, type CsGame, type GameCsRules } from "@/lib/gameCsRules";
 import { advanceText, byRank, isDone, matchOps, nextRoundOf, passCountOf, podiumPlayers, podiumSlots } from "@/components/mahjong/cs/matchOps";
@@ -698,6 +697,89 @@ function RedoNotice({ match, rules, busy, onAct }: {
 }
 
 /**
+ * 麻雀の持ち点の符号の2択（CS の入力シート用）。「＋」「−」だと点数を増やす・減らすボタンに見えるので文字で書く。押しても点数は変わらない。
+ * リーグの申告タブ・管理画面の PointsSignToggle は変えない。
+ */
+function SignChoice({ sign, onChange }: { sign: 1 | -1; onChange: (s: 1 | -1) => void }) {
+  return (
+    <div role="group" aria-label="持ち点の符号" className="inline-flex shrink-0 gap-1 rounded-2xl p-1" style={{ background: "var(--eb-tint)" }}>
+      {([1, -1] as const).map((s) => (
+        <button key={s} type="button" aria-pressed={sign === s} aria-label={s === 1 ? "プラス" : "マイナス"} onClick={() => onChange(s)}
+          className={`h-12 rounded-xl px-2.5 text-[14px] font-bold ${sign === s ? "bg-[color:var(--eb-ink)] text-white" : "text-[color:var(--eb-ink-muted)]"}`}>
+          {s === 1 ? "プラス" : "マイナス"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 持ち点の欄に足りないところ（無ければ null）。label は「持ち点」「第2半荘の持ち点」。 */
+function pointsProblem(label: string, abs: string, max?: number) {
+  if (abs === "") return `${label}を入れてください`;
+  if (!Number.isInteger(Number(abs)) || Number(abs) % 100 !== 0) return `${label}は100点単位で入れてください`;
+  if (max != null && Number(abs) > max) return `${label}は${max.toLocaleString("en-US")}点までにしてください`;
+  return null;
+}
+
+/**
+ * 麻雀の持ち点の欄（符号の2択＋数字）。数字は絶対値だけを持ち、マイナスのときは数字のすぐ前に「−」を出す（value には入れない）。
+ * 空欄に薄い数字（placeholder）は出さない（入力済みに見える）。例はラベルの横に書く（label の外。読み上げ名を変えない）。
+ */
+function PointsField({ id, label, abs, sign, invalid, onAbs, onSign }: {
+  id: string; label: string; abs: string; sign: 1 | -1; invalid: boolean; onAbs: (abs: string) => void; onSign: (sign: 1 | -1) => void;
+}) {
+  return (
+    <div className="mb-3">
+      <div className="mb-1 flex items-baseline gap-2">
+        <label htmlFor={id} className="text-[15px] font-bold text-[color:var(--eb-ink)]">{label}</label>
+        <span className="text-[13px] text-[color:var(--eb-ink-muted)]">例：25,000</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <SignChoice sign={sign} onChange={onSign} />
+        {/* 欄のどこを押しても入力できる（数字の幅は桁数ぶんだけなので） */}
+        <div onClick={(e) => e.currentTarget.querySelector("input")?.focus()}
+          className={`flex h-14 min-w-0 flex-1 items-center justify-end rounded-2xl bg-white px-3 ${invalid ? "border-2 border-[color:var(--eb-coral)]" : "border border-[color:var(--eb-line)]"}`}>
+          {sign === -1 && <span aria-hidden="true" className="text-[24px] font-bold text-[color:var(--eb-ink)]">−</span>}
+          <input id={id} type="text" inputMode="numeric" value={abs} aria-invalid={invalid}
+            onChange={(e) => onAbs(e.target.value.replace(/[^\d]/g, ""))}
+            style={{ width: `${Math.max(abs.length, 1) + 0.2}ch` }}
+            className="min-w-0 border-0 bg-transparent p-0 text-right text-[24px] font-bold tabular-nums text-[color:var(--eb-ink)] outline-none" />
+          <span className="ml-2 shrink-0 text-[14px] font-bold text-[color:var(--eb-ink-muted)]">点</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 入力シートの下に固定する行: 足りない所（押したあとだけ）・サーバーのエラー・キャンセルと申告。ボタンは送信中だけ押せなくする。 */
+function SheetFooter({ problem, error, busy, submitLabel, onClose, onSubmit }: {
+  problem: string | null; error: string | null; busy: boolean; submitLabel: string; onClose: () => void; onSubmit: () => void;
+}) {
+  return (
+    <div className="flex w-full flex-col gap-2">
+      {problem && <p role="alert" className="text-[14px] font-bold text-[color:var(--eb-coral-text)]">{problem}</p>}
+      {error && <p className="text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
+      <div className="flex gap-2">
+        <Button variant="ghost" onClick={onClose}>キャンセル</Button>
+        <Button variant="primary" onClick={onSubmit} disabled={busy} loading={busy}>{submitLabel}</Button>
+      </div>
+    </div>
+  );
+}
+
+/** 入力シートの「くわしく」（説明は1文だけ先に出し、残りはここにたたむ）。 */
+function SheetDetails({ items }: { items: (string | null)[] }) {
+  return (
+    <details className="mb-3 text-[14px] text-[color:var(--eb-ink-muted)]">
+      <summary className="flex h-11 w-fit cursor-pointer items-center font-bold underline">くわしく</summary>
+      <ul className="list-disc space-y-1 pl-5">
+        {items.filter(Boolean).map((text, i) => <li key={i}>{text}</li>)}
+      </ul>
+    </details>
+  );
+}
+
+/**
  * 結果申告シート。リーグ申告と同じ「自己申告」: 自分の点数＋順位だけを送る。
  * 自分が居ない卓（全ダミー）はデモ用に自動で進める。
  */
@@ -736,10 +818,20 @@ function CsInputSheet({
   const [sign, setSign] = useState<1 | -1>(me?.points != null && me.points < 0 ? -1 : 1);
   const [rank, setRank] = useState<number | null>(null);
   const absPoints = Number(points);
-  const pointsValid = points !== "" && Number.isInteger(absPoints) && absPoints % 100 === 0;
   const signedPoints = absPoints === 0 ? 0 : sign * absPoints;
+  // 足りない所があるまま「申告する」を押したら、送らずに足りない所を示す（押したあとだけ出す）
+  const [tried, setTried] = useState(false);
+  const pointsMissing = pointsProblem("持ち点", points);
   // 新方式は持ち点だけ（着順は全員そろった時点で持ち点から自動）。旧方式は今までどおり着順も選ぶ
-  const canSubmit = iAmIn && pointsValid && (manual || rank !== null) && !busy;
+  const problem = pointsMissing ?? (!manual && rank === null ? "卓内順位を選んでください" : null);
+  const submit = () => {
+    if (problem) {
+      setTried(true);
+      if (pointsMissing) document.getElementById("cs-points-input")?.focus();
+      return;
+    }
+    onReport(manual ? { points: signedPoints, expectedStatus: match.status } : { points: signedPoints, rank: rank! });
+  };
 
   // 勝者を申告する種目（ビリヤード）・点数を申告する種目（ポーカー・ダーツ）は別シート（hooks の後ろで分岐する）。
   if (iAmIn && rules.report === "winner") {
@@ -771,32 +863,20 @@ function CsInputSheet({
   }
 
   return (
-    <BottomSheet open title={`${match.label} の結果`} onClose={onClose}>
+    <BottomSheet open keyboardAware title={`${match.label} の結果`} onClose={onClose}
+      footer={iAmIn ? <SheetFooter problem={tried ? problem : null} error={error} busy={busy} submitLabel={request ? "確認へ進む" : "申告する"} onClose={onClose} onSubmit={submit} /> : undefined}>
       {iAmIn ? (
         <>
-          <p className="text-[14px] text-[color:var(--eb-ink-muted)] mb-3">
-            {manual
-              ? "自分の持ち点だけを申告します（他の人の分は各自が申告）。着順は持ち点から自動で決まります。"
-              : "自分の点数と順位だけを申告します（他の人の分は各自が申告）。"}
-            {advancement ?? "1着のみ次へ進出。"}
-          </p>
-
-          <label className="block text-[14px] font-bold text-[color:var(--eb-ink)] mb-2">最終持ち点</label>
-          <div className="flex items-center gap-2.5">
-            <PointsSignToggle sign={sign} onChange={setSign} />
-            <div className="flex flex-1 items-center h-14 rounded-2xl bg-white px-4 border border-[color:var(--eb-line)]">
-              <input
-                type="text"
-                inputMode="numeric"
-                value={points}
-                onChange={(e) => setPoints(e.target.value.replace(/[^\d]/g, ""))}
-                placeholder="25000"
-                className="flex-1 w-full min-w-0 border-0 outline-none bg-transparent font-bold text-right text-[color:var(--eb-ink)] tabular-nums text-[26px]"
-              />
-              <span className="ml-2 shrink-0 text-[14px] font-bold text-[color:var(--eb-ink-muted)]">点</span>
-            </div>
-          </div>
-          {n === 4 && <div className="text-[12px] text-[color:var(--eb-ink-muted)] mt-1.5">100点単位（同卓4人の合計が100,000点）。マイナス（箱下）は左の「−」を選択。</div>}
+          <p className="text-[15px] text-[color:var(--eb-ink)]">{manual ? "自分の最終持ち点を入れてください。" : "自分の点数と卓内順位を入れてください。"}</p>
+          <SheetDetails items={[
+            "他の人の分は各自が申告します。",
+            manual ? "着順は持ち点から自動で決まります。" : null,
+            n === 4 ? "100点単位（同卓4人の合計が100,000点）。" : "100点単位。",
+            "マイナス（箱下）のときは「マイナス」を選びます。",
+            advancement ?? "1着のみ次のラウンドへ進出します。",
+            FINAL_NOTE,
+          ]} />
+          <PointsField id="cs-points-input" label="最終持ち点" abs={points} sign={sign} invalid={tried && pointsMissing != null} onAbs={setPoints} onSign={setSign} />
 
           {!manual && (
             <>
@@ -819,26 +899,6 @@ function CsInputSheet({
             </div>
             </>
           )}
-          <p className="text-[12px] text-[color:var(--eb-ink-muted)] mt-2.5">
-            {advancement ?? "1着のみ次のラウンドへ進出します。"}
-          </p>
-          <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">{FINAL_NOTE}</p>
-
-          {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
-
-          <div className="mt-6 flex gap-2">
-            <Button variant="ghost" onClick={onClose}>
-              キャンセル
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => onReport(manual ? { points: signedPoints, expectedStatus: match.status } : { points: signedPoints, rank: rank! })}
-              disabled={!canSubmit}
-              loading={busy}
-            >
-              {request ? "確認へ進む" : "申告する"}
-            </Button>
-          </div>
         </>
       ) : (
         <>
@@ -927,38 +987,39 @@ function HanchanSheet({ match, count, advancement, busy, error, onClose, onRepor
     try { sessionStorage.setItem(draftKey, JSON.stringify(next)); } catch { /* 保存できなくても入力は続けられる */ }
   };
   const values = rows.map((r) => (Number(r.abs) === 0 ? 0 : r.sign * Number(r.abs)));
-  const valid = rows.every((r) => r.abs !== "" && Number(r.abs) % 100 === 0 && Number(r.abs) <= 200000);
+  const problems = rows.map((r, i) => pointsProblem(`第${i + 1}半荘の持ち点`, r.abs, 200000));
+  const firstBad = problems.findIndex((p) => p != null);
+  const valid = firstBad < 0;
+  // 足りない欄があるまま「申告する」を押したら、送らずに足りない欄を示す（押したあとだけ出す）
+  const [tried, setTried] = useState(false);
+  const submit = () => {
+    if (!valid) {
+      setTried(true);
+      document.getElementById(`hanchan-${firstBad}`)?.focus();
+      return;
+    }
+    onReport({ hanchanPoints: values, expectedStatus: match.status });
+  };
   return (
-    <BottomSheet open title={`${match.label} の結果`} onClose={onClose}>
-      <p className="mb-3 text-[14px] text-[color:var(--eb-ink-muted)]">
-        この卓は半荘{count}回です。半荘ごとの自分の最終持ち点を入れます（他の人の分は各自が申告）。着順は持ち点の合計から自動で決まります。{advancement ?? ""}
-      </p>
-      <p className="mb-3 text-[14px] font-bold text-[color:var(--eb-ink)]">画面を閉じても、入れた数字は残ります（「申告する」を押すまで送られません）。</p>
+    <BottomSheet open keyboardAware title={`${match.label} の結果`} onClose={onClose}
+      footer={<SheetFooter problem={tried && !valid ? problems[firstBad] : null} error={error} busy={busy} submitLabel="申告する" onClose={onClose} onSubmit={submit} />}>
+      <p className="text-[15px] text-[color:var(--eb-ink)]">半荘ごとの自分の最終持ち点を入れてください（半荘{count}回）。</p>
+      <SheetDetails items={[
+        "他の人の分は各自が申告します。",
+        "着順は持ち点の合計から自動で決まります。",
+        "画面を閉じても、入れた数字は残ります（「申告する」を押すまで送られません）。",
+        "100点単位（半荘ごとに同卓4人の合計が100,000点）。",
+        "マイナス（箱下）のときは「マイナス」を選びます。",
+        advancement,
+        FINAL_NOTE,
+      ]} />
       {rows.map((r, i) => (
-        <div key={i} className="mb-3">
-          <label htmlFor={`hanchan-${i}`} className="mb-1 block text-[15px] font-bold text-[color:var(--eb-ink)]">第{i + 1}半荘の最終持ち点</label>
-          <div className="flex items-center gap-2.5">
-            <PointsSignToggle sign={r.sign} onChange={(sign) => setRow(i, { sign })} />
-            <div className="flex h-14 flex-1 items-center rounded-2xl border border-[color:var(--eb-line)] bg-white px-4">
-              <input id={`hanchan-${i}`} type="text" inputMode="numeric" value={r.abs} placeholder="25000"
-                onChange={(e) => setRow(i, { abs: e.target.value.replace(/[^\d]/g, "") })}
-                className="w-full min-w-0 flex-1 border-0 bg-transparent text-right text-[26px] font-bold tabular-nums text-[color:var(--eb-ink)] outline-none" />
-              <span className="ml-2 shrink-0 text-[14px] font-bold text-[color:var(--eb-ink-muted)]">点</span>
-            </div>
-          </div>
-        </div>
+        <PointsField key={i} id={`hanchan-${i}`} label={`第${i + 1}半荘の最終持ち点`} abs={r.abs} sign={r.sign} invalid={tried && problems[i] != null}
+          onAbs={(abs) => setRow(i, { abs })} onSign={(sign) => setRow(i, { sign })} />
       ))}
       <p className="text-[15px] font-bold text-[color:var(--eb-ink)]">
         合計 <span className="tabular-nums">{valid ? values.reduce((s, v) => s + v, 0).toLocaleString("en-US") : "—"}</span> 点
       </p>
-      <p className="mt-1.5 text-[12px] text-[color:var(--eb-ink-muted)]">100点単位（半荘ごとに同卓4人の合計が100,000点）。マイナス（箱下）は左の「−」を選択。</p>
-      <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">{FINAL_NOTE}</p>
-      {error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>}
-      <div className="mt-6 flex gap-2">
-        <Button variant="ghost" onClick={onClose}>キャンセル</Button>
-        <Button variant="primary" disabled={!valid || busy} loading={busy}
-          onClick={() => onReport({ hanchanPoints: values, expectedStatus: match.status })}>申告する</Button>
-      </div>
     </BottomSheet>
   );
 }
