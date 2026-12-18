@@ -48,13 +48,13 @@ test("受付中は「参加する」が出て、/api/darts/cs/entry に送る", 
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/darts/cs/entry", expect.objectContaining({ method: "POST" })));
 });
 
-test("申告欄は「カウントアップの点数」で、単位は「点」。確認をはさんで /api/darts/cs/match に送る", async () => {
+test("申告欄は「3ゲームの合計点」で、単位は「点」。確認をはさんで /api/darts/cs/match に送る", async () => {
   mockGet(event());
   render(<MahjongCsView game="darts" />);
   fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
   expect(screen.queryByText("最終持ち点")).toBeNull();
   expect(screen.queryByText(/チップ/)).toBeNull();
-  const input = screen.getByLabelText("カウントアップの点数");
+  const input = screen.getByLabelText("3ゲームの合計点");
   expect(input.parentElement).toHaveTextContent(/^点$/);
   fireEvent.change(input, { target: { value: "1180" } });
   fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));

@@ -47,7 +47,7 @@ export const POKER_CS_RULES: GameCsRules = {
 export const DARTS_CS_RULES: GameCsRules = {
   game: "darts", collection: "dartsCsEvents", minSeats: 2, maxSeats: 4, maxAdvance: 3,
   tierLabels: ["D1", "D2", "D3"], scoreLabel: "点数", tiebreakLabel: "追加スロー",
-  unit: "点", reportLabel: "カウントアップの点数", writesPodium: true,
+  unit: "点", reportLabel: "3ゲームの合計点", writesPodium: true,
 };
 
 /** ビリヤードは点数を入れない（勝った人を2人とも申告）。unit は使わないので空。 */
