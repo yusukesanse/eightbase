@@ -3,7 +3,8 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "next/navigation";
 import type { MahjongCsEvent, MahjongCsMatch } from "@/types";
-import { ticketLabel } from "@/lib/mahjongCsBracket";
+import { hasResult, ticketLabel } from "@/lib/mahjongCsBracket";
+import { HANCHAN_MAX, hanchanCountOf } from "@/lib/gameCs/mahjongHanchan";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import { legacyPoints } from "@/lib/gameCsMatch";
 import { legacyWinRank } from "@/lib/gameCsWinnerMatch";
@@ -50,6 +51,26 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
   useEffect(() => {
     void fetchEvents();
   }, [fetchEvents]);
+
+  // 麻雀だけ: 試合ごとの半荘の回数（進行中・その試合にまだ誰も申告していない間だけ変えられる）
+  async function setHanchan(matchId: string, count: number) {
+    if (!selected) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/${rules.game}/cs/${selected.csEventId}/fix`, {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "setHanchan", matchId, count }),
+      });
+      const data = await res.json();
+      if (!res.ok) setError(data.error ?? "更新に失敗しました");
+      await fetchEvents();
+    } catch {
+      setError("更新に失敗しました");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function performAction() {
     if (!selected || !confirmation || (legacy && confirmation !== "delete")) return;
@@ -330,7 +351,8 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                         : "結果待ち"}
                                 </span>
                                 {/* 札の席が全部埋まった卓だけ（麻雀は4席） */}
-                                {!legacy && m.players.length === (m.seats ?? []).length && (
+                                {/* 半荘が複数の試合は管理画面から直せない（サーバーも 409） */}
+                                {!legacy && m.players.length === (m.seats ?? []).length && hanchanCountOf(m) === 1 && (
                                   <button
                                     onClick={() => {
                                       setError(null);
@@ -346,6 +368,21 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                 )}
                               </div>
                             </div>
+                            {rules.game === "mahjong" && !legacy && (selected.status === "running" || hanchanCountOf(m) > 1) && (
+                              <label className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[#231714]/85">
+                                半荘の回数
+                                <select
+                                  aria-label={`${m.label}の半荘の回数`}
+                                  className="rounded-lg border border-[#231714]/20 bg-white px-2 py-1 text-sm text-[#231714] disabled:bg-gray-100"
+                                  value={hanchanCountOf(m)}
+                                  disabled={busy || selected.status !== "running" || hasResult(m)}
+                                  onChange={(e) => void setHanchan(m.matchId, Number(e.target.value))}
+                                >
+                                  {Array.from({ length: HANCHAN_MAX }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}回</option>)}
+                                </select>
+                                {selected.status === "running" && hasResult(m) && <span className="text-[#231714]/60">申告が始まっているので変えられません</span>}
+                              </label>
+                            )}
                             <div className="space-y-1">
                               {[...m.players]
                                 .sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99))
@@ -373,7 +410,7 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                             // 旧形式は points ではなくポーカーが chips、ダーツが score に持つ。表示だけ補う
                                             const value = p.points ?? legacyPoints(p);
                                             return value != null ? ` / ${value.toLocaleString()}` : "";
-                                          })()}`
+                                          })()}${p.hanchanPoints ? `（${p.hanchanPoints.map((v) => v.toLocaleString()).join("・")}）` : ""}`
                                         : "—"}
                                     </span>
                                   </div>

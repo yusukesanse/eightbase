@@ -118,7 +118,8 @@ export function applyRedo(
     };
     // 麻雀: ほかの3人の持ち点がそろっている卓は、合わせて10万点になる値だけ受け付ける（ほかにも欠席者がいれば確かめられないので見ない）
     const rest = match.players.filter((p) => p !== me);
-    if (ctx.rules.game === "mahjong" && next.points !== undefined && match.players.length === 4 && rest.every((p) => p.points != null)
+    // 半荘が複数の卓は申請の値を使わない（承認されたら本人が半荘ごとの持ち点を入れる）ので確かめない
+    if (ctx.rules.game === "mahjong" && next.points !== undefined && match.players.length === 4 && rest.every((p) => p.points != null && !p.hanchanPoints)
       && rest.reduce((sum, p) => sum + (p.points as number), next.points) !== MAHJONG_TABLE_TOTAL) {
       return { status: 409, error: "ほかの3人の持ち点と合わせて10万点になりません。持ち点を確かめてください" };
     }

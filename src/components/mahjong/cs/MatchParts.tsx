@@ -175,7 +175,7 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
       )}
       {/* 麻雀（新方式）: 確定を止めている理由は、対象でない人にも見せる */}
       {!done && match.totalMismatch != null && (
-        <p role="alert" className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">{mahjongTotalMessage(match.totalMismatch)}</p>
+        <p role="alert" className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">{mahjongTotalMessage(match.totalMismatch, match.totalMismatchHanchan)}</p>
       )}
       {!done && match.rankConflict && (
         <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-coral-text)]">着順が重なっています。同点の人は着順を選び直してください</p>

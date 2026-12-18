@@ -7,7 +7,8 @@ import { FieldValue } from "firebase-admin/firestore";
 import { getDb } from "@/lib/firebaseAdmin";
 import { checkAdminAuth } from "@/lib/adminAuth";
 import { validateCsMatch, isRoundComplete, advanceCsRound } from "@/lib/mahjongCs";
-import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
+import { afterMatchCompleted, hasResult } from "@/lib/mahjongCsBracket";
+import { HANCHAN_MAX, hanchanCountOf } from "@/lib/gameCs/mahjongHanchan";
 import { isManualCs } from "@/lib/mahjongCsEntry";
 import { asAbsent, cutsFor, evaluateScoreMatch, podiumOf, present, withPoints } from "@/lib/gameCsMatch";
 import { settleWinner, winnerPodium } from "@/lib/gameCsWinnerMatch";
@@ -28,6 +29,9 @@ type Ctx = { params: Promise<{ csEventId: string }> };
  *  { action: "editMatch", matchId, winnerId }（勝った人を申告する種目＝ビリヤード。食い違い・相手待ちの卓も確定できる）
  *      … 指定試合の結果を管理者が上書き確定。新方式は後続ラウンドを保持して札の席を再充填
  *        （次の卓が申告済みなら409）。旧方式は以降のラウンドを破棄して整合を取り直す。
+ *  { action: "setHanchan", matchId, count }（麻雀の新方式・進行中だけ）
+ *      … その試合の半荘の回数（1〜4）を決める。席がまだ埋まっていない卓でも変えられる。誰かが申告した後は 409。
+ *        半荘が複数の試合は editMatch で直せない（409）。「編成に戻す」と回数は消える（1回に戻る）。
  *      … 結果を入れた人の欠席は外れる。editMatch に absentUserIds: [lineUserId] を付けると、その人たちは値なし・欠席のまま確定する
  *        （results には欠席でない人だけ入れる。麻雀は合計を見ない。ビリヤードは欠席でない方が勝者で winnerId は要らない）。新方式だけ。
  */
@@ -66,6 +70,34 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
       });
       if (out.status !== 200) return NextResponse.json({ error: out.error }, { status: out.status });
       await writeAuditLog({ eventType: out.eventType, actor: admin, target: {}, meta: { csEventId } });
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === "setHanchan") {
+      const matchId: unknown = body?.matchId;
+      const count: unknown = body?.count;
+      if (rules.game !== "mahjong") return NextResponse.json({ error: "半荘の回数は麻雀のCSだけ設定できます" }, { status: 409 });
+      if (typeof matchId !== "string" || typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > HANCHAN_MAX) {
+        return NextResponse.json({ error: `半荘の回数は1〜${HANCHAN_MAX}回で選んでください` }, { status: 400 });
+      }
+      const out = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) return { status: 404 as const, error: "CSが見つかりません" };
+        const event = snap.data() as MahjongCsEvent;
+        if (!isManualCs(event)) return { status: 409 as const, error: "旧形式のCSは変更できません" };
+        if (event.status !== "running") return { status: 409 as const, error: "進行中のCSだけ変更できます" };
+        const rounds = structuredClone(event.rounds ?? []);
+        const match = rounds.flatMap((r) => r.matches).find((m) => m.matchId === matchId);
+        if (!match) return { status: 404 as const, error: "対象の試合が見つかりません" };
+        if (hasResult(match)) return { status: 409 as const, error: "申告が始まっているので変えられません" };
+        const from = hanchanCountOf(match);
+        // 1回は未設定に戻す（今までの卓と同じ形）
+        if (count === 1) delete match.hanchanCount; else match.hanchanCount = count;
+        tx.update(ref, { rounds, updatedAt: now });
+        return { status: 200 as const, from };
+      });
+      if (out.status !== 200) return NextResponse.json({ error: out.error }, { status: out.status });
+      await writeAuditLog({ eventType: "cs.hanchanSet", actor: admin, target: {}, meta: { csEventId, matchId, from: out.from, count } });
       return NextResponse.json({ success: true });
     }
 
@@ -217,6 +249,7 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
         if (isManualCs(event) && match.players.length < 4) {
           return { status: 409 as const, error: "この卓はまだ全員そろっていません" };
         }
+        if (hanchanCountOf(match) > 1) return { status: 409 as const, error: "半荘が複数の試合は管理画面から直せません" };
         if (absentIds.size > 0 && !isManualCs(event)) return { status: 409 as const, error: "旧形式のCSでは欠席を指定できません" };
         if ([...absentIds].some((id) => !match.players.some((p) => p.lineUserId === id))) return NOT_IN_MATCH;
         if (match.players.some((p) => !absentIds.has(p.lineUserId) && !byId.has(p.lineUserId))) {

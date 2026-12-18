@@ -6,9 +6,10 @@ import { advanceCsRound, isRoundComplete, validateCsMatch } from "@/lib/mahjongC
 import { afterMatchCompleted } from "@/lib/mahjongCsBracket";
 import { isManualCs } from "@/lib/mahjongCsEntry";
 import {
-  absentTargetId, evaluateMahjongMatch, mahjongTotalMessage, markAbsent, present, rejoin, reportedIn, sameTieGroup, tieRankOptions, withPoints, withTiebreak,
+  absentTargetId, dropTiebreak, evaluateMahjongMatch, mahjongTotalMessage, markAbsent, present, rejoin, reportedIn, sameTieGroup, tieRankOptions, withPoints, withTiebreak,
 } from "@/lib/gameCsMatch";
 import { applyRedo, isRedoAction, waitingUpstreamRedo, WAITING_UPSTREAM_REDO, withRedoValue, writeAbsentAudit, writeRedoAudit } from "@/lib/gameCs/absent";
+import { hanchanCountOf, parseHanchanPoints, sumOf } from "@/lib/gameCs/mahjongHanchan";
 import { MAHJONG_CS_RULES } from "@/lib/gameCsRules";
 import { MAHJONG_TABLE_TOTAL, type MahjongCsEvent, type MahjongCsMatch } from "@/types";
 
@@ -27,7 +28,10 @@ export const dynamic = "force-dynamic";
  * - デモ（非本番＋demoDummy）: 同卓ダミーを自動補完して即成立。全ダミー卓は auto で自動確定。
  * 並行申告の取りこぼしを防ぐため transaction 内で更新する。
  *
- * body: { csEventId, matchId, points?, rank?（旧方式だけ）, tieRank?, tiebreakRound?, expectedStatus?, auto? }
+ * 半荘が複数の卓（match.hanchanCount が2以上。新方式だけ）: points の代わりに hanchanPoints（半荘ごとの最終持ち点。回数ぶん）を送る。
+ *   全員そろったら半荘ごとに合計100,000点を確かめ、持ち点の合計 → 連対数 の順で着順を付ける（src/lib/gameCs/mahjongHanchan.ts）。
+ *
+ * body: { csEventId, matchId, points?, hanchanPoints?, rank?（旧方式だけ）, tieRank?, tiebreakRound?, expectedStatus?, auto? }
  */
 
 // 順位→持ち点の標準配分（人数別）。4人卓は合計100,000点。
@@ -48,7 +52,7 @@ const std = (n: number, rank: number) => (STD[n] ?? STD[4])[rank - 1] ?? 0;
  * - 着順を選ばずに欠席にされた人（持ち点のある欠席者）: 持ち点は書き直させない。着順を選べば欠席が外れる。
  */
 function applyManualReport(
-  match: MahjongCsMatch, userId: string, body: { points?: unknown; tieRank?: unknown; tiebreakRound?: unknown } | null, isDemo: boolean,
+  match: MahjongCsMatch, userId: string, body: { points?: unknown; hanchanPoints?: unknown; tieRank?: unknown; tiebreakRound?: unknown } | null, isDemo: boolean,
 ): { status: 400 | 409; error: string } | null {
   const me = match.players.find((p) => p.lineUserId === userId);
   // 着順選びの途中の、持ち点のある欠席者は、欠席を外したうえで着順を選ぶ人として扱う
@@ -65,6 +69,16 @@ function applyManualReport(
     match.players = withTiebreak(back, userId, level, tieRank);
     return null;
   }
+  const count = hanchanCountOf(match);
+  if (count > 1) {
+    // 半荘が複数の卓: 半荘ごとの持ち点を回数ぶん。1つの数だけの送信（古い画面）もここで弾く
+    const list = parseHanchanPoints(body?.hanchanPoints, count);
+    if (!list) return { status: 400, error: `この試合は半荘${count}回です。半荘ごとの持ち点を${count}つ、100点単位の整数で入力してください（欄が1つしか出ないときは画面を更新してください）` };
+    // 欠席から復帰した人がいれば、半荘ごとの着順（連対数）が全員ぶん変わるので、着順選びは全員やり直す
+    match.players = match.players.map((p) => (p.lineUserId === userId ? { ...withPoints(p, sumOf(list)), hanchanPoints: list } : absent ? dropTiebreak(p) : p));
+    return null;
+  }
+  if (body?.hanchanPoints !== undefined) return { status: 400, error: "この試合は半荘1回です。画面を更新してください" };
   const points = Number(body?.points);
   if (!Number.isInteger(points) || points % 100 !== 0 || points < -200000 || points > 200000) {
     return { status: 400, error: "点数は100点単位の整数で入力してください" };
@@ -180,7 +194,8 @@ export async function PATCH(req: NextRequest) {
             matchStatus: match.status, eventStatus: event.status };
         }
         // 承認: 申請者の欠席を外して持ち点を入れる。持ち点のある人（着順を選ばずに欠席にされた）は持ち点をそのままに着順選びへ戻す
-        match.players = withRedoValue(match.players, out.request);
+        // 半荘が複数の卓: 申請の値（1つの数）は使わない。欠席だけ外して申告待ちに戻し、本人が半荘ごとの持ち点を入れる
+        match.players = withRedoValue(match.players, hanchanCountOf(match) > 1 ? { ...out.request, points: undefined } : out.request);
       } else if (auto) {
         // DEV-ONLY: デモの全ダミー卓を自動確定（並び順に順位・標準点）。
         if (!isDemo) return { status: 403 as const, error: "この操作はデモCSでのみ利用できます" };
@@ -251,7 +266,7 @@ export async function PATCH(req: NextRequest) {
         match.players = ev.players;
         match.status = ev.status;
         allReported = match.players.every((p) => p.points !== null);
-        v = { ok: ev.status === "completed", ...(ev.total !== undefined ? { error: mahjongTotalMessage(ev.total) } : {}) };
+        v = { ok: ev.status === "completed", ...(ev.total !== undefined ? { error: mahjongTotalMessage(ev.total, ev.hanchan) } : {}) };
       } else {
         allReported = match.players.every((p) => p.points !== null && p.rank !== null);
         v = allReported ? validateCsMatch(match.players) : { ok: false, error: undefined as string | undefined };

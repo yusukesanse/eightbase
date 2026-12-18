@@ -8,6 +8,7 @@ import { CS_PLAYFUL_GAMES, buildCsSchedule, type CsSchedule, type CsScheduleItem
 import { advanceText, byRank, isDone, matchOps, nextRoundOf, passCountOf, podiumSlots, type MatchOps } from "./matchOps";
 import { AbsentConfirmSheet, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints, tiebreakLabelOf } from "./MatchParts";
 import { DARTS_GAME_FIELDS } from "@/lib/gameCs/dartsGames";
+import { hanchanRentai } from "@/lib/gameCs/mahjongHanchan";
 import { BAND_FRAME, Ball, BilliardsArt, CsMascot, DART_TIP, Dart, FINAL_BG, FINAL_GOLD, GAME_COLOR, GOLD_ON_DARK, GameMark, Laurel, MahjongTableArt, MahjongTile, PLAY_INK, PLAY_LIME, Trophy, type BallNo, type TileFace } from "./CsArt";
 import type { PubCsEvent, PubCsMatch, PubCsPlayer, PubCsRound } from "./types";
 
@@ -663,6 +664,45 @@ function DartsGamesTable({ players }: { players: PubCsPlayer[] }) {
   );
 }
 
+/**
+ * 麻雀の半荘が複数の卓の結果（各自が入れた半荘ごとの持ち点・合計・連対数）。順位がどう出たかを見せるための表。
+ * 連対数＝半荘ごとに1着か2着だった回数（合計が同じときに多い人が上）。全員そろうまでは出さない（途中の値で数えると変わるため）。
+ */
+function HanchanTable({ players, count, done }: { players: PubCsPlayer[]; count: number; done: boolean }) {
+  const cell = "px-1 py-2 text-right tabular-nums";
+  const rentai = hanchanRentai(players.map((p) => p.hanchanPoints));
+  const ready = done || players.every((p) => p.absent || p.hanchanPoints);
+  const n = (v: number) => v.toLocaleString("en-US");
+  return (
+    <section aria-label={`半荘${count}回の結果`} className="rounded-2xl bg-white px-3 py-3">
+      <h3 className="text-[15px] font-bold" style={{ color: MUTED }}>半荘{count}回の結果</h3>
+      <div className="overflow-x-auto">
+        <table className="mt-1 w-full text-[15px]" style={{ color: INK }}>
+          <thead>
+            <tr className="text-[13px]" style={{ color: MUTED }}>
+              <th className="py-1 text-left font-bold">名前</th>
+              {Array.from({ length: count }, (_, k) => <th key={k} className="px-1 py-1 text-right font-bold">第{k + 1}</th>)}
+              <th className="px-1 py-1 text-right font-bold">合計</th>
+              <th className="py-1 pl-1 text-right font-bold">連対</th>
+            </tr>
+          </thead>
+          <tbody>
+            {players.map((p, i) => (
+              <tr key={i} className="border-t border-[color:var(--eb-line)]">
+                <th scope="row" className="max-w-[6em] truncate py-2 text-left font-bold">{p.displayName}</th>
+                {Array.from({ length: count }, (_, k) => <td key={k} className={cell}>{p.hanchanPoints ? n(p.hanchanPoints[k]) : p.absent ? "—" : "まだ"}</td>)}
+                <td className={`${cell} font-bold`}>{p.hanchanPoints && p.points != null ? n(p.points) : p.absent ? "欠席" : "—"}</td>
+                <td className="py-2 pl-1 text-right tabular-nums">{p.hanchanPoints && ready ? `${rentai[i]}回` : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[13px]" style={{ color: MUTED }}>持ち点の合計が多い順に着順が決まります。合計が同じときは、連対（半荘ごとの1着・2着）の回数が多い人が上です。</p>
+    </section>
+  );
+}
+
 /** 試合の画面: 戻る・見出し・状態 → 帯 → この試合の○人（自分が一番上。申告のボタンは自分の枠の中）→ 進む先。 */
 function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, actions, nextMine, loserDest, onBack, onAbsent }: {
   entry: Entry; ops: MatchOps; schedule: CsSchedule; game: CsGame; rules: GameCsRules; busy: boolean; w: Words;
@@ -711,8 +751,8 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, acti
         <div className="min-w-0 flex-1">
           <h2 className="break-words text-[22px] font-bold leading-tight" style={final ? { ...serif, color: "#F0C75E", fontSize: 28, fontWeight: 900 } : { color: INK }}>{bigTitle(item)}</h2>
           <p className="text-[15px]" style={{ color: muted }}>
-            {final ? (ops.winner ? "勝った人が優勝" : `この${w.unit}の1位が優勝`)
-              : `${item.place ? (item.place.of > 1 && !item.place.guessed ? `${item.place.turn}回目・` : "") : item.title === match.label ? "" : `${round.label}・`}${ops.advance}`}
+            {final ? (ops.winner ? "勝った人が優勝" : `${(match.hanchanCount ?? 1) > 1 ? `半荘${match.hanchanCount}回・` : ""}この${w.unit}の1位が優勝`)
+              : `${item.place ? (item.place.of > 1 && !item.place.guessed ? `${item.place.turn}回目・` : "") : item.title === match.label ? "" : `${round.label}・`}${(match.hanchanCount ?? 1) > 1 ? `半荘${match.hanchanCount}回・` : ""}${ops.advance}`}
           </p>
         </div>
         <span className="shrink-0 rounded-full px-3 py-1.5 text-[14px] font-bold"
@@ -789,6 +829,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, acti
         ))}
       </div>
       {match.threeGames && match.players.some((p) => p.games) && <DartsGamesTable players={rows.map((x) => x.p)} />}
+      {(match.hanchanCount ?? 1) > 1 && <HanchanTable players={rows.map((x) => x.p)} count={match.hanchanCount!} done={ops.done} />}
       <AbsentConfirmSheet target={absentAsk == null ? undefined : match.players[absentAsk]} busy={busy}
         onClose={() => setAbsentAsk(null)} onConfirm={() => onAbsent(absentAsk!, true)} />
       {/* 決勝は地が濃いので、案内と操作は白い面にのせる */}

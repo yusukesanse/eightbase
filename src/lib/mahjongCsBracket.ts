@@ -171,7 +171,7 @@ function targetsOf(rounds: MahjongCsRound[], ri: number, matchId: string): Mahjo
  * 全員欠席で自動確定した卓も points が空なので、確定済みなら入っているとみなす。
  */
 // ダーツの3ゲームの卓は全員そろうまで points が空なので、3ゲームの値があれば入っているとみなす
-const hasResult = (m: MahjongCsMatch) => m.status === "completed" || m.players.some((p) => p.points != null || p.dartsGames != null)
+export const hasResult = (m: MahjongCsMatch) => m.status === "completed" || m.players.some((p) => p.points != null || p.dartsGames != null)
   || Object.keys(m.claims ?? {}).length > 0;
 
 /** matchId の次の卓（行き先）に、もう結果が入っているか。入っていたら matchId の結果は直せない。 */

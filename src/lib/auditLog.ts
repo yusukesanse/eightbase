@@ -31,6 +31,7 @@ export type AuditEventType =
   | "cs.entryClosed" // CS参加受付の締切・キャンセル待ちの繰り上げ
   | "cs.generated" // CS予選の自動生成（確定日到来・システム）
   | "cs.matchEdited" // CS試合結果の管理者修正
+  | "cs.hanchanSet" // 麻雀CSの試合の半荘の回数を管理者が変更
   | "cs.playerAbsent" // CS当日、同卓の人が来ない人を欠席にした（actor＝押した人）
   | "cs.playerAbsentCleared" // CSの欠席の取り消し
   | "cs.absentRedoRequested" // 欠席で確定した卓に、欠席にされた本人が「来ていた」と申請（取り下げは meta.withdrawn）
