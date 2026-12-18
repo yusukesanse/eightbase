@@ -317,7 +317,14 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                             && `（各卓 上位${round.matches[0]?.advanceCount ?? round.advanceCount}名通過）`}
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {round.matches.map((m) => (
+                        {round.matches.map((m) => {
+                          // 進行中で席が全部埋まった申告待ちの卓は、誰が申告済みかを出す（どの卓の誰で止まっているかを GM が見て分かるように）。
+                          // 申告済みの判定は種目で違う: 勝った人を申告する種目は claims、ダーツの3ゲームは dartsGames、ほかは points（半荘が複数の卓はその合計）
+                          const progress = !legacy && selected.status === "running" && m.status === "reporting" && m.players.length === (m.seats ?? []).length;
+                          const reported = (p: MahjongCsMatch["players"][number]) =>
+                            (byWinner ? m.claims?.[p.lineUserId] != null : p.points != null || p.dartsGames != null);
+                          const present = m.players.filter((p) => !p.absent);
+                          return (
                           <div
                             key={m.matchId}
                             className={`bg-white rounded-xl border p-4 ${
@@ -352,7 +359,9 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                       ? "確認待ち"
                                       : m.status === "tiebreak"
                                         ? `${rules.tiebreakLabel}待ち`
-                                        : "結果待ち"}
+                                        : progress
+                                          ? `申告 ${present.filter(reported).length}/${present.length}`
+                                          : "結果待ち"}
                                 </span>
                                 {/* 札の席が全部埋まった卓だけ（麻雀は4席） */}
                                 {!legacy && m.players.length === (m.seats ?? []).length && (
@@ -415,7 +424,11 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                       {p.absent && `欠席（${p.absentBy === "carried" ? "前の卓から持ち越し"
                                         : `${p.absentBy === "admin" || !p.absentBy ? "管理者"
                                           : selected.entrants.find((e) => e.lineUserId === p.absentBy)?.displayName ?? "同卓の人"}が指定`}） `}
-                                      {byWinner
+                                      {progress
+                                        // 申告待ちの卓: 欠席の人は左の「欠席（…）」だけ。持ち点は分かれば添える（勝敗・ダーツの順位は確定まで出さない）
+                                        ? p.absent ? "" : reported(p)
+                                          ? `申告済み${!byWinner && p.points != null ? ` ${p.points.toLocaleString()}` : ""}` : "まだ"
+                                        : byWinner
                                         ? (() => {
                                             // 旧形式は結果が won にある（rank はリーグのシード順位）
                                             const rank = legacy ? legacyWinRank(p) : p.rank;
@@ -456,7 +469,8 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                               })}
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   ))
