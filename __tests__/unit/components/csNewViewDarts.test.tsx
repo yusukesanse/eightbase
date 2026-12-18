@@ -140,7 +140,7 @@ describe("試合の画面", () => {
     expect(within(view).getByText("上位2名が準決勝へ（第5試合）")).toBeInTheDocument();
     fireEvent.click(within(view).getByRole("button", { name: "点数を入れる" }));
     expect(screen.getByText("第1試合 の結果")).toBeInTheDocument();
-    const input = screen.getByLabelText("カウントアップの点数");
+    const input = screen.getByLabelText("3ゲームの合計点");
     expect(input.parentElement).toHaveTextContent(/^点$/);
     expectMatchWords();
     fireEvent.change(input, { target: { value: "540" } });
@@ -223,7 +223,7 @@ describe("試合の画面", () => {
     expect(view.querySelector('[data-cs-art="darts"]')).not.toBeNull();
     fireEvent.click(within(view).getByRole("button", { name: "点数を入れる" }));
     expect(screen.getByText("決勝 の結果")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("カウントアップの点数"), { target: { value: "648" } });
+    fireEvent.change(screen.getByLabelText("3ゲームの合計点"), { target: { value: "648" } });
     fireEvent.click(screen.getByRole("button", { name: "確認へ進む" }));
     fireEvent.click(screen.getByRole("button", { name: "申告する" }));
     await waitFor(() => expect(sent()).toEqual([{ csEventId: "cs1", matchId: "f", points: 648, expectedStatus: "reporting" }]));

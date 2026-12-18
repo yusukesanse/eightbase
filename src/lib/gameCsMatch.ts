@@ -23,7 +23,7 @@ export interface ScoreMatchResult {
 }
 
 /** 追加勝負の値を捨てた選手（持ち点を書き直した・卓が申告待ちに戻った）。 */
-function dropTiebreak(p: P): P {
+export function dropTiebreak(p: P): P {
   const { tiebreakPoints: _tiebreakPoints, ...rest } = p;
   return rest;
 }

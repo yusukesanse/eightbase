@@ -9,7 +9,7 @@ test("ダーツは2〜4人卓・段は D1〜D3・追加スロー・表彰を書�
 test("単位と申告欄の見出しはルール表に持つ（麻雀・ポーカーの文言は今のまま）", () => {
   expect(MAHJONG_CS_RULES.unit).toBe("点");
   expect(POKER_CS_RULES).toMatchObject({ unit: "チップ", reportLabel: "終了時のチップ" });
-  expect(DARTS_CS_RULES).toMatchObject({ unit: "点", reportLabel: "カウントアップの点数" });
+  expect(DARTS_CS_RULES).toMatchObject({ unit: "点", reportLabel: "3ゲームの合計点" });
 });
 
 test("ダーツの通過上限: 決勝以外は min(3, 人数−1)、決勝は min(3, 人数)", () => {

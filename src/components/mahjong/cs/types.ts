@@ -19,6 +19,10 @@ export interface PubCsPlayer {
   tied?: boolean;
   /** 確定した卓の追加勝負の値（回の順） */
   tiebreakValues?: number[];
+  /** ダーツの3ゲームの値（入れた人だけ） */
+  games?: { countUp: number; zeroOne: number; cricket: number };
+  /** ダーツの3ゲームの卓で同点の人: 今の回（「選ぶ」に付けて送る） */
+  tieRound?: number;
 }
 export interface PubCsMatch {
   advanceCount?: number;
@@ -35,6 +39,8 @@ export interface PubCsMatch {
   place?: { table: "A" | "B"; turn: number } | null;
   /** 同点の追加勝負（ポーカーの追加ハンド）で自分が対象のとき true。麻雀は常に false */
   tiebreakMine?: boolean;
+  /** ダーツだけ: 3ゲームの値を入れる卓（同点は卓の誰かが上になる人を選ぶ）。無ければ1つの数を入れる今までの形 */
+  threeGames?: boolean;
   /** 対象者だけ: 今の回の追加勝負の値を送ったか */
   tiebreakSubmitted?: boolean;
   /** 対象者だけ: 今の回（1始まり）。申告に付けて送る */
@@ -74,8 +80,8 @@ export interface PubCsEvent {
   rounds: PubCsRound[];
 }
 
-export type ReportBody = { points?: number; rank?: number; tieRank?: number; winner?: "me" | "opponent"; auto?: boolean; expectedStatus?: PubCsMatch["status"]; tiebreakRound?: number;
+export type ReportBody = { points?: number; games?: NonNullable<PubCsPlayer["games"]>; targetName?: string; rank?: number; tieRank?: number; winner?: "me" | "opponent"; auto?: boolean; expectedStatus?: PubCsMatch["status"]; tiebreakRound?: number;
   /** 欠席: 同卓の人を卓の中の並び位置で指す（画面は相手の ID を持たない） */
-  action?: "absent" | "redoRequest" | "redoWithdraw" | "redoApprove" | "redoReject"; targetIndex?: number; absent?: boolean;
+  action?: "absent" | "pick" | "redoRequest" | "redoWithdraw" | "redoApprove" | "redoReject"; targetIndex?: number; absent?: boolean;
   /** 承認・却下: 画面で見ていた申請の時刻（差し替えられた申請を承認しない） */
   requestedAt?: string };

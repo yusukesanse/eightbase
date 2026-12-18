@@ -11,6 +11,7 @@ import { ticketLabel } from "@/lib/mahjongCsBracket";
 import { absenteeRedoBlocked, redoApprovers, redoRequestBlocked, waitingUpstreamRedo } from "@/lib/gameCs/absent";
 import { cutsFor, evaluateCsMatch, evaluateMahjongMatch, legacyPoints, present, sameTieGroup, tieRankOptions } from "@/lib/gameCsMatch";
 import { legacyWinRank } from "@/lib/gameCsWinnerMatch";
+import { isLegacyDartsMatch, type DartsGames } from "@/lib/gameCs/dartsGames";
 import type { GameCsRules } from "@/lib/gameCsRules";
 import type { MahjongCsEvent } from "@/types";
 
@@ -36,10 +37,10 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
   }
   const seedIds = new Set(event.entrants.filter((e) => e.seed).map((e) => e.lineUserId));
   const player = (
-    p: { lineUserId: string; displayName: string; pictureUrl?: string; points?: number | null; rank?: number | null; absent?: boolean },
+    p: { lineUserId: string; displayName: string; pictureUrl?: string; points?: number | null; rank?: number | null; absent?: boolean; dartsGames?: DartsGames },
     claims?: Record<string, string>,
     tiebreakPending = false,
-    tie: { tied?: boolean; values?: number[] } = {},
+    tie: { tied?: boolean; values?: number[]; round?: number } = {},
   ) => {
     // 旧形式のビリヤードは結果が won にある（rank はリーグのシード順位）。表示だけ着順に直す
     const legacyRank = winner && !manual ? legacyWinRank(p) : undefined;
@@ -60,6 +61,9 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
       ...(tie.tied ? { tied: true } : {}),
       // 確定した卓の追加勝負の値（回の順）。持ち点と同じく確定後は全員に見せる（同点からどう決まったか）
       ...(tie.values?.length ? { tiebreakValues: tie.values } : {}),
+      // ダーツの3ゲームの値（卓の全員に見せる。自動で出た順位の根拠）と、同点の人の今の回（「選ぶ」に付けて送る）
+      ...(p.dartsGames ? { games: p.dartsGames } : {}),
+      ...(tie.round ? { tieRound: tie.round } : {}),
       // 勝者申告: 申告済みかだけ返す（誰を勝者にしたかは返さない）
       ...(winner && manual ? { claimed: claims?.[p.lineUserId] != null } : {}),
     };
@@ -125,7 +129,9 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
         const approvers = pending ? redoApprovers({ rules, isFinal: r.type === "final", advance: m.advanceCount ?? r.advanceCount }, m, pending) : null;
         const request = pending && (pending.lineUserId === userId || (approvers && "ids" in approvers && approvers.ids.includes(userId))) ? pending : null;
         const nameIn = (id: string | undefined) => m.players.find((p) => p.lineUserId === id)?.displayName ?? "";
-        const level = tb?.tiebreakLevel[userId];
+        // ダーツの3ゲームの卓: 同点は値を出さず、卓の誰かが上になる人を選ぶ（自分の番・相手の未提出という考えが無い）
+        const threeGames = rules.game === "darts" && manual && !isLegacyDartsMatch(m.players);
+        const level = threeGames ? undefined : tb?.tiebreakLevel[userId];
         const tiebreakMine = !!level;
         const myTiebreakValue = level ? m.players.find((p) => p.lineUserId === userId)?.tiebreakPoints?.[level - 1] : undefined;
         // 麻雀（新方式）: 全員そろったのに合計が100,000点でない卓は、その合計を卓の全員に見せる
@@ -133,12 +139,13 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
         return {
           matchId: m.matchId, label: m.label, status: m.status, players: m.players.map((p) => player(p, m.claims,
             // 自分と同じ同点の組で、今の回をまだ出していない人（自分が欠席にできる相手）
-            !!tb && !!meIn && !p.absent && sameGroup!(meIn, p)
+            !!tb && !threeGames && !!meIn && !p.absent && sameGroup!(meIn, p)
             // 承認でやり直した卓は、承認した人に、戻った人のぶんだけ（markAbsent と同じ条件。押しても 409 になる印を出さない）
             && (!m.redoApproved || (m.redoApproved.by.includes(userId) && p.lineUserId === m.redoApproved.lineUserId))
             && p.tiebreakPoints?.[tb.tiebreakLevel[p.lineUserId] - 1] == null,
-            { tied: !!tb?.tiebreakLevel[p.lineUserId],
-              values: m.status === "completed" && rules.game !== "mahjong" && !winner ? p.tiebreakPoints?.filter((v) => v != null) : undefined })),
+            { tied: !!tb?.tiebreakLevel[p.lineUserId], round: threeGames ? tb?.tiebreakLevel[p.lineUserId] : undefined,
+              // 3ゲームの卓の同点の決着（1・0）は点数ではないので出さない
+              values: m.status === "completed" && rules.game !== "mahjong" && !winner && !threeGames ? p.tiebreakPoints?.filter((v) => v != null) : undefined })),
           ...(typeof m.advanceCount === "number" ? { advanceCount: m.advanceCount } : {}),
           // どの卓で何回目か（麻雀だけ。これが入る前に確定したCSは null）。他種目の応答にはキーを足さない
           ...(rules.physicalTables ? { place: m.place ?? null } : {}),
@@ -146,6 +153,7 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
             seat?.kind === "ticket" && typeof seat.fromMatchId === "string" && !seat.lineUserId
               ? [ticketLabel(event.rounds, seat.fromMatchId, seat.place, winner)] : []),
           tiebreakMine,
+          ...(threeGames ? { threeGames: true } : {}),
           // 勝者申告: 自分の申告を me / opponent で返す（相手の lineUserId は出さない）。卓にいない人・未申告は null
           ...(winner && manual ? {
             loserAdvances: loserSources.has(m.matchId),

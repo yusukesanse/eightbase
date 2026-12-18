@@ -9,7 +9,8 @@ import { PointsSignToggle } from "@/components/mahjong/leagueShared";
 import { Button, GlassCard, StatusPill } from "@/components/ui/eb";
 import { CS_RULES, type CsGame, type GameCsRules } from "@/lib/gameCsRules";
 import { advanceText, byRank, isDone, matchOps, nextRoundOf, passCountOf, podiumPlayers, podiumSlots } from "@/components/mahjong/cs/matchOps";
-import { AbsentConfirmSheet, CsWordsContext, GREEN_TINT, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints, toMatchWords } from "@/components/mahjong/cs/MatchParts";
+import { AbsentConfirmSheet, CsWordsContext, DARTS_PICK_LABEL, GREEN_TINT, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints, toMatchWords } from "@/components/mahjong/cs/MatchParts";
+import { DARTS_GAME_FIELDS, DARTS_GAME_MAX } from "@/lib/gameCs/dartsGames";
 import { CsNewView } from "@/components/mahjong/cs/CsNewView";
 import { CS_NEW_VIEW_GAMES, buildCsSchedule } from "@/lib/csSchedule";
 import type { PubCsEvent, PubCsMatch, PubCsPlayer, PubCsRound, ReportBody } from "@/components/mahjong/cs/types";
@@ -751,6 +752,10 @@ function CsInputSheet({
         onReport={(tieRank) => onReport({ tieRank, tiebreakRound: match.tiebreakRound, expectedStatus: "tiebreak" })} />
     );
   }
+  // ダーツの3ゲームの卓（「来ていた」申請は今までどおり1つの数）
+  if (iAmIn && match.threeGames && !request) {
+    return <DartsGamesSheet match={match} final={round?.type === "final"} advancement={advancement} busy={busy} error={error} onClose={onClose} onReport={onReport} />;
+  }
   if (iAmIn && rules.game !== "mahjong") {
     return (
       <ChipsInputSheet match={match} rules={rules} advancement={advancement} busy={busy} error={error} submitLabel={submitLabel}
@@ -777,7 +782,6 @@ function CsInputSheet({
               <input
                 type="text"
                 inputMode="numeric"
-                autoFocus
                 value={points}
                 onChange={(e) => setPoints(e.target.value.replace(/[^\d]/g, ""))}
                 placeholder="25000"
@@ -893,6 +897,124 @@ function TieRankSheet({ match, busy, error, onClose, onReport }: {
   );
 }
 
+/**
+ * ダーツの3ゲームの卓のシート。
+ * - 申告: カウントアップ・01・クリケットの3つを入れて、確認してから送る。
+ * - 同点（status が tiebreak）: 同点の人の中から、上になる（勝ち上がる）人を1人選ぶ。選べるのは卓の欠席でない人なら誰でも。
+ *   1人の操作で決まるので確認を1段はさむ。点数の入れ間違いは「自分の点数を直す」から直せる（直すと合計を計算し直す）。
+ */
+function DartsGamesSheet({ match, final, advancement, busy, error, onClose, onReport }: {
+  match: PubCsMatch; final: boolean; advancement: string | null; busy: boolean; error: string | null;
+  onClose: () => void; onReport: (body: ReportBody) => void;
+}) {
+  const w = useContext(CsWordsContext);
+  const me = match.players.find((p) => p.isMe);
+  const [edit, setEdit] = useState(match.status !== "tiebreak");
+  // 申告前の入力はシートを閉じても残す（同じ端末のこのタブの間だけ。申告済みなら申告した値を出す）
+  const draftKey = `csDartsDraft:${match.matchId}`;
+  const [text, setTextState] = useState<Record<string, string>>(() => {
+    if (me?.games) return Object.fromEntries(DARTS_GAME_FIELDS.map((f) => [f.key, String(me.games![f.key])]));
+    let draft: Record<string, string> = {};
+    try { draft = JSON.parse(sessionStorage.getItem(draftKey) ?? "{}") ?? {}; } catch { /* 読めなければ空から */ }
+    return Object.fromEntries(DARTS_GAME_FIELDS.map((f) => [f.key, typeof draft[f.key] === "string" ? draft[f.key] : ""]));
+  });
+  const setText = (next: Record<string, string>) => {
+    setTextState(next);
+    try { sessionStorage.setItem(draftKey, JSON.stringify(next)); } catch { /* 保存できなくても入力は続けられる */ }
+  };
+  const [confirming, setConfirming] = useState(false);
+  const [picked, setPicked] = useState<number | null>(null);
+  const valid = DARTS_GAME_FIELDS.every((f) => text[f.key] !== "" && Number(text[f.key]) <= DARTS_GAME_MAX);
+  const errorLine = error && <p className="mt-3 text-[13px] text-[color:var(--eb-coral-text)]">{error}</p>;
+
+  if (!edit) {
+    // 同点の組は順位（組の先頭の位置）ごと。決勝は組が2つあることがある
+    const tied = match.players.map((p, index) => ({ p, index })).filter((x) => x.p.tied);
+    const ranks = [...new Set(tied.map((x) => x.p.rank))];
+    const target = picked == null ? undefined : match.players[picked];
+    return (
+      <BottomSheet open title={`${match.label} の同点`} onClose={onClose}>
+        {target ? (
+          <>
+            <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">{target.displayName}さんを{final ? "上の順位" : "勝ち上がり"}にします。よろしいですか？</p>
+            <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">決めたあとは直せません。</p>
+            {errorLine}
+            <div className="mt-6 flex gap-2">
+              <Button variant="secondary" onClick={() => setPicked(null)} disabled={busy}>戻る</Button>
+              <Button variant="primary" disabled={busy} loading={busy}
+                onClick={() => onReport({ action: "pick", targetIndex: picked!, targetName: target.displayName, tiebreakRound: target.tieRound, expectedStatus: "tiebreak" })}>決定する</Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="mb-3 text-[15px] text-[color:var(--eb-ink)]">{w("合計ptが同点です。同卓の人と話して、")}{DARTS_PICK_LABEL(final).replace("を選ぶ", "")}を1人選んでください。</p>
+            {ranks.map((rank) => (
+              <div key={String(rank)} className="mb-3 flex flex-col gap-2">
+                {ranks.length > 1 && <div className="text-[14px] font-bold text-[color:var(--eb-ink-muted)]">{rank}位の同点</div>}
+                {tied.filter((x) => x.p.rank === rank).map(({ p, index }) => (
+                  <Button key={index} variant="secondary" aria-label={`${p.displayName}を選ぶ`} disabled={busy} onClick={() => setPicked(index)}>
+                    {p.displayName}{p.isMe ? "（あなた）" : ""}{p.points != null ? `　${p.points}pt` : ""}
+                  </Button>
+                ))}
+              </div>
+            ))}
+            {errorLine}
+            <div className="mt-4 flex gap-2">
+              <Button variant="ghost" onClick={onClose}>キャンセル</Button>
+              {me?.games && !me.absent && <Button variant="ghost" onClick={() => setEdit(true)}>自分の点数を直す</Button>}
+            </div>
+          </>
+        )}
+      </BottomSheet>
+    );
+  }
+
+  return (
+    <BottomSheet open title={`${match.label} の結果`} onClose={onClose}>
+      {confirming ? (
+        <>
+          <p className="text-[17px] font-bold text-[color:var(--eb-ink)]">この点数で申告します。よろしいですか？</p>
+          <ul className="mt-2 text-[16px] text-[color:var(--eb-ink)]">
+            {DARTS_GAME_FIELDS.map((f) => <li key={f.key} className="flex justify-between gap-3 py-0.5"><span>{f.label}</span><span className="font-bold tabular-nums">{fmtPoints(Number(text[f.key]))}</span></li>)}
+          </ul>
+          <p className="mt-2 text-[14px] text-[color:var(--eb-ink-muted)]">{w(FINAL_NOTE)}</p>
+          {errorLine}
+          <div className="mt-6 flex gap-2">
+            <Button variant="secondary" onClick={() => setConfirming(false)} disabled={busy}>戻る</Button>
+            <Button variant="primary" disabled={busy} loading={busy}
+              onClick={() => onReport({ games: { countUp: Number(text.countUp), zeroOne: Number(text.zeroOne), cricket: Number(text.cricket) }, expectedStatus: match.status })}>申告する</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="mb-3 text-[14px] text-[color:var(--eb-ink-muted)]">
+            自分の3ゲームの点数を入れます（他の人の分は各自が申告）。{w("卓の全員が入れると、ゲームごとの順位から合計ptが自動で出ます。")}{advancement ?? ""}
+          </p>
+          <p className="mb-3 text-[14px] font-bold text-[color:var(--eb-ink)]">画面を閉じても、入れた数字は残ります（「申告する」を押すまで送られません）。</p>
+          {DARTS_GAME_FIELDS.map((f, i) => (
+            <div key={f.key} className="mb-3">
+              <label htmlFor={`cs-darts-${f.key}`} className="mb-1 block text-[15px] font-bold text-[color:var(--eb-ink)]">
+                {f.label} <span className="text-[13px] font-normal text-[color:var(--eb-ink-muted)]">{f.hint}</span>
+              </label>
+              <div className="flex h-14 items-center rounded-2xl border border-[color:var(--eb-line)] bg-white px-4">
+                <input id={`cs-darts-${f.key}`} type="text" inputMode="numeric" aria-label={f.label} value={text[f.key]} placeholder="0"
+                  onChange={(e) => setText({ ...text, [f.key]: e.target.value.replace(/[^\d]/g, "") })}
+                  className="w-full min-w-0 flex-1 border-0 bg-transparent text-right text-[26px] font-bold tabular-nums text-[color:var(--eb-ink)] outline-none" />
+                <span className="ml-2 shrink-0 text-[14px] font-bold text-[color:var(--eb-ink-muted)]">点</span>
+              </div>
+            </div>
+          ))}
+          {errorLine}
+          <div className="mt-6 flex gap-2">
+            <Button variant="ghost" onClick={onClose}>キャンセル</Button>
+            <Button variant="primary" onClick={() => setConfirming(true)} disabled={!valid || busy}>確認へ進む</Button>
+          </div>
+        </>
+      )}
+    </BottomSheet>
+  );
+}
+
 const CHIPS_MAX = 1_000_000;
 
 /**
@@ -952,7 +1074,6 @@ function ChipsInputSheet({ match, rules, advancement, busy, error, submitLabel, 
               id="cs-chips-input"
               type="text"
               inputMode="numeric"
-              autoFocus
               aria-label={label}
               value={chips}
               onChange={(e) => setChips(e.target.value.replace(/[^\d]/g, ""))}
