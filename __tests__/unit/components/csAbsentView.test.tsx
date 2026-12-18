@@ -43,8 +43,8 @@ test.each(["mahjong", "poker", "darts"] as const)("%s: 自分が申告済みな�
   expect(within(card).getAllByRole("button", { name: /を欠席にする$/ }).map((b) => b.getAttribute("aria-label")))
     .toEqual(["来ない人を欠席にする", "もう一人を欠席にする"]);
   fireEvent.click(within(card).getByRole("button", { name: "来ない人を欠席にする" }));
-  // 麻雀はまだ今の画面で「卓」と呼ぶ。ポーカー・ダーツは「卓」を「試合」と呼ぶ
-  expect(CS_NEW_VIEW_GAMES.includes(game)).toBe(game !== "mahjong");
+  // 新しい画面でも麻雀は「卓」と呼ぶ。ポーカー・ダーツは「卓」を「試合」と呼ぶ
+  expect(CS_NEW_VIEW_GAMES).toContain(game);
   expect(screen.getByText(`来ない人さんを欠席にします。欠席の人はこの${game === "mahjong" ? "卓" : "試合"}で最下位になります`)).toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalledWith(`/api/${game}/cs/match`, expect.anything());
   fireEvent.click(screen.getByRole("button", { name: "欠席にする" }));

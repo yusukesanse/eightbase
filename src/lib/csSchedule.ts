@@ -4,10 +4,10 @@
  */
 import type { CsGame } from "@/lib/gameCsRules";
 
-/** 新しいCS画面を使う種目。切り替えはここだけで決める（麻雀はまだ今の画面）。 */
-export const CS_NEW_VIEW_GAMES: readonly CsGame[] = ["poker", "darts", "billiards"];
+/** 新しいCS画面を使う種目。切り替えはここだけで決める（4種目とも新しい画面）。 */
+export const CS_NEW_VIEW_GAMES: readonly CsGame[] = ["poker", "darts", "mahjong", "billiards"];
 /** 遊び心のある見た目（墨と黄緑・キャラクター）にする種目。使うかどうかはこの一覧だけで決める。 */
-export const CS_PLAYFUL_GAMES: readonly CsGame[] = ["poker", "darts", "billiards"];
+export const CS_PLAYFUL_GAMES: readonly CsGame[] = ["poker", "darts", "mahjong", "billiards"];
 
 type Table = "A" | "B";
 interface ScheduleMatch { matchId: string; label: string; pendingSeats?: string[]; place?: { table: Table; turn: number } | null }

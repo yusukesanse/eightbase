@@ -6,7 +6,7 @@ import { CsNewView } from "@/components/mahjong/cs/CsNewView";
 import { CS_RULES, type CsGame } from "@/lib/gameCsRules";
 import type { PubCsEvent, PubCsPlayer } from "@/components/mahjong/cs/types";
 
-// 遊び心のある見た目（キャラクターと吹き出し・黄緑の帯）。CS_PLAYFUL_GAMES の種目に出ることを固定する。
+// 遊び心のある見た目（キャラクターと吹き出し・黄緑の帯）。CS_PLAYFUL_GAMES の種目（4種目とも）に出ることを固定する。
 // （ファイル名はポーカーで作ったときのまま）
 type P = { displayName: string; pictureUrl: string; points: number | null; rank: number | null; seed: boolean; isMe: boolean; [k: string]: unknown };
 const p = (name: string, points: number | null = null, rank: number | null = null, over: Record<string, unknown> = {}): P =>
@@ -27,7 +27,7 @@ const BUBBLES = ["終わったら入れてね", "あとはあなただけ！", "
 const mascots = () => document.querySelectorAll("[data-cs-mascot]").length;
 /** 遊び心のある見た目にした種目（csSchedule の CS_PLAYFUL_GAMES と同じ並び） */
 // ビリヤードは点数が無く1対1なので、下の「勝った人を申告する種目」で別に確かめる（細かい状態は csNewViewBilliards.test.tsx）
-const PLAYFUL = ["poker", "darts"] as const;
+const PLAYFUL = ["poker", "darts", "mahjong"] as const;
 /** 一覧の札と試合の画面の呼び名（実物の卓がある麻雀は卓名のまま・「卓」） */
 const names = (game: CsGame) => game === "mahjong"
   ? { a: /^準決勝A卓（/, b: /^準決勝B卓（/, f: /^決勝卓（/, region: "卓" }
@@ -52,7 +52,8 @@ afterEach(() => jest.restoreAllMocks());
 
 describe.each(PLAYFUL)("自分の枠の吹き出し（%s）", (game) => {
   const n = names(game);
-  const tieText = "もう1回だけ勝負！";
+  // 同点のときの文: 追加の勝負をする種目は「もう1回だけ勝負！」。麻雀は同点の人が着順を選ぶので「着順を選んでね」
+  const tieText = game === "mahjong" ? "着順を選んでね" : "もう1回だけ勝負！";
 
   test("まだ申告していない: 「終わったら入れてね」", async () => {
     await openMatch(game, bracket(match("a", "準決勝A卓", [p("自分"), p("田中", 100), p("鈴木"), p("佐藤", 50)])), n.a);
@@ -173,6 +174,48 @@ describe.each(PLAYFUL)("大会の画面（%s）", (game) => {
   });
 });
 
+describe("麻雀の A卓・B卓の並び", () => {
+  // 予選4卓（A卓・B卓で2回ずつ）→ 準決勝2卓 → 決勝卓。自分は1回目のA卓
+  const four = (name: string) => [p(name), p(`${name}2`), p(`${name}3`), p(`${name}4`)];
+  const rounds = (a1: unknown) => [
+    { type: "prelim", label: "予選", advanceCount: 2, matches: [a1, match("b1", "予選B卓", four("高橋")), match("a2", "予選C卓", four("小林")), match("b2", "予選D卓", four("松本"))] },
+    { type: "prelim", label: "準決勝", advanceCount: 2, matches: [match("sa", "準決勝A卓", [], { pendingSeats: ["予選A卓 1位", "予選A卓 2位", "予選B卓 1位", "予選B卓 2位"] }),
+      match("sb", "準決勝B卓", [], { pendingSeats: ["予選C卓 1位", "予選C卓 2位", "予選D卓 1位", "予選D卓 2位"] })] },
+    { type: "final", label: "決勝", advanceCount: 3, matches: [match("f", "決勝卓", [], { advanceCount: 3, pendingSeats: ["準決勝A卓 1位", "準決勝A卓 2位", "準決勝B卓 1位", "準決勝B卓 2位"] })] },
+  ];
+
+  test("自分が進む先の札は黄緑に墨の枠、線は墨で太く。ほかは白い札に薄い灰色の線", () => {
+    view("mahjong", rounds(match("a1", "予選A卓", [p("自分"), p("田中"), p("鈴木"), p("佐藤")])), "a1");
+    const [mine, other] = screen.getAllByText(/^上位2名が準決勝[AB]卓へ$/);
+    expect(mine).toHaveStyle({ background: "#d9ff00", borderColor: "#212121", color: "#212121" });
+    expect(mine.previousElementSibling).toHaveStyle({ borderColor: "#212121" });
+    expect(mine.previousElementSibling).toHaveClass("border-x-[3px]", "border-b-[3px]");
+    expect(other).toHaveClass("bg-white");
+    expect(other.style.background).toBe("");
+    expect(other.previousElementSibling).toHaveStyle({ borderColor: "#C3D0CA" });
+    expect(other.previousElementSibling).toHaveClass("border-x-2", "border-b-2");
+  });
+
+  test("幅の狭い札: 自分の行は確定後も黄緑で、名前と持ち点を削らない（折り返す）。枠は墨の3px", () => {
+    view("mahjong", rounds(match("a1", "予選A卓", [p("田中", 38000, 1), p("自分", 27000, 2), p("鈴木", 20000, 3), p("佐藤", 15000, 4)], { status: "completed" })), undefined);
+    const tile = screen.getByRole("button", { name: /^予選A卓（確定）/ });
+    expect(tile).toHaveStyle({ border: "3px solid #212121" });
+    const row = within(tile).getByText("自分").parentElement!;
+    expect(row).toHaveStyle({ background: "#d9ff00" });
+    expect(row).toHaveClass("flex-wrap", "min-h-9");
+    expect(within(row).getByText("27,000")).toBeInTheDocument();
+    // 勝ち抜けたほかの人は緑のまま
+    expect(within(tile).getByText("田中").parentElement).toHaveStyle({ background: "#DDEFE5" });
+  });
+
+  test("「席はサイコロで決めます」と卓の呼び方は今のまま", () => {
+    view("mahjong", rounds(match("a1", "予選A卓", [p("自分"), p("田中"), p("鈴木"), p("佐藤")])), "a1");
+    fireEvent.click(screen.getByRole("button", { name: "卓をひらく" }));
+    expect(screen.getByText("席はサイコロで決めます。")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "この卓の4人" })).toBeInTheDocument();
+  });
+});
+
 describe("勝った人を申告する種目（ビリヤード）", () => {
   test("新しい画面にキャラクターと吹き出し・黄緑の帯が出る（対象外の種目は無くなった）", () => {
     const game = "billiards";
@@ -186,17 +229,5 @@ describe("勝った人を申告する種目（ビリヤード）", () => {
     expect(screen.getByRole("region", { name: names(game).region })).toBeInTheDocument();
     expect(mascots()).toBe(1);
     expect(shown()).toEqual(["終わったら入れてね"]);
-  });
-});
-
-describe("麻雀（まだ今の画面）", () => {
-  test("トーナメント表が公開されていても、新しい画面・キャラクター・吹き出しを出さない", async () => {
-    global.fetch = jest.fn(async (url: string) => ({ ok: true, json: async () =>
-      url === "/api/mahjong/cs" ? { event: event(bracket(match("a", "準決勝A卓", [p("自分"), p("田中"), p("鈴木"), p("佐藤")]))), entered: true } : { success: true } })) as jest.Mock;
-    render(<MahjongCsView game="mahjong" />);
-    expect(await screen.findByRole("region", { name: "あなたの卓" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "卓をひらく" })).toBeNull();
-    expect(mascots()).toBe(0);
-    expect(shown()).toEqual([]);
   });
 });

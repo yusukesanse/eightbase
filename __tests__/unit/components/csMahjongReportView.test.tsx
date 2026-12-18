@@ -5,6 +5,7 @@ import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
 
 // 麻雀CS（新方式）の当日の申告: 着順は自動・同点の人だけ着順を選ぶ・合計の不一致を卓の全員に見せる。
 // ネットワーク境界だけを fetch のモックで固定し、表示と操作は実コンポーネントを使う。
+// 新方式の麻雀は新しいCS画面（CS_NEW_VIEW_GAMES）: まだ申告していない人のボタンは「点数を入れる」、案内とボタンは「あなたの卓」の枠に出る。
 const player = (name: string, isMe = false, points: number | null = null, rank: number | null = null) =>
   ({ displayName: name, pictureUrl: "", points, rank, seed: false, isMe });
 const match = (over: Record<string, unknown> = {}) => ({ matchId: "A", label: "予選A卓", status: "reporting", advanceCount: 2,
@@ -29,7 +30,7 @@ afterEach(() => jest.restoreAllMocks());
 test("新方式の申告シートは持ち点だけ。着順のボタンは出さず、着順は送らない", async () => {
   mockGet(event(match()));
   render(<MahjongCsView />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
   expect(screen.getByText("最終持ち点")).toBeInTheDocument();
   expect(screen.queryByText("卓内順位")).toBeNull();
   expect(screen.queryByRole("button", { name: /着$/ })).toBeNull();
@@ -53,8 +54,11 @@ test("同点の人には「着順を選ぶ」が出て、選べるのは同点�
     players: [player("相手1", false, 40000, 1), player("自分", true, 25000, 2), player("相手2", false, 25000, 2), player("相手3", false, 10000, 4)] })));
   render(<MahjongCsView />);
   const card = await myTable();
-  expect(within(card).getByText("着順決め")).toBeInTheDocument();
+  // 状態の文字は「あなたの卓」の一言と、トーナメント表の卓の札に出る
+  expect(within(card).getByText("同点のため着順を決めます")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "予選A卓（同点・着順決め）をひらく" })).toBeInTheDocument();
   expect(within(card).queryByText("着順が重なっています。同点の人は着順を選び直してください")).toBeNull();
+  expect(within(card).queryByRole("button", { name: /入れる|申告/ })).toBeNull();
   fireEvent.click(within(card).getByRole("button", { name: "着順を選ぶ" }));
   expect(screen.getByText(/同点の人がいます/)).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: /^\d着$/ }).map((b) => b.textContent)).toEqual(["2着", "3着"]);
@@ -80,7 +84,7 @@ test("着順を選んだあとは「相手待ち」。対象でない人には�
   render(<MahjongCsView />);
   card = await myTable();
   expect(within(card).getByText("同点の人が着順を選んでいます")).toBeInTheDocument();
-  expect(within(card).queryByRole("button", { name: /着順|申告/ })).toBeNull();
+  expect(within(card).queryByRole("button", { name: /着順|申告|入れる/ })).toBeNull();
 });
 
 test("選んだ着順が重なったら、対象でない人にも「着順が重なっています」と出す", async () => {
@@ -124,8 +128,14 @@ test("ポーカー: 「申告を修正」で前回のチップが、追加ハン
   expect(screen.getByLabelText("追加ハンドのチップ")).toHaveValue("300");
 });
 
-test("開催日は JST の日付と曜日で出す（「開催日 10月10日（土）」）", async () => {
+test("開催日は JST の日付と曜日で出す（新しい画面は「10月10日（土）・8人」、今の画面は「開催日 10月10日（土）」）", async () => {
   mockGet(event(match(), { eventDate: "2026-10-10" }));
+  const { unmount } = render(<MahjongCsView />);
+  expect(await screen.findByText("10月10日（土）・8人")).toBeInTheDocument();
+  expect(screen.queryByText("2026-10-10")).toBeNull();
+  unmount();
+  // 今の画面（旧方式）の見出しは変えない
+  mockGet(event(match(), { eventDate: "2026-10-10", capacity: null }));
   render(<MahjongCsView />);
   expect(await screen.findByText("開催日 10月10日（土）")).toBeInTheDocument();
   expect(screen.queryByText("2026-10-10")).toBeNull();
@@ -134,6 +144,6 @@ test("開催日は JST の日付と曜日で出す（「開催日 10月10日（�
 test("麻雀の申告シートにも「卓の全員が入れた時点で確定し、そのあとは直せません」と出す", async () => {
   mockGet(event(match()));
   render(<MahjongCsView />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
   expect(screen.getByText("卓の全員が入れた時点で確定し、そのあとは直せません。")).toBeInTheDocument();
 });

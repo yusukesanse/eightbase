@@ -39,6 +39,20 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
+// 新方式（定員あり）の麻雀でトーナメント表が出ているときは、新しいCS画面（CS_NEW_VIEW_GAMES）になる:
+// 「あなたの卓」に一言と申告のボタン、トーナメント表の卓の札を押すと卓の画面（選手の行・進む先）。
+// ラウンドのタブがある今の画面は、旧方式（定員なし）とビリヤードが使い続ける。
+/** 新しいCS画面: トーナメント表の卓の札から卓の画面をひらく。 */
+function openTable(label: string) {
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${label}（.*）をひらく$`) }));
+  return screen.getByRole("region", { name: "卓" });
+}
+/** 新しいCS画面: 「あなたの卓」から自分の卓の画面をひらく。 */
+async function openMine() {
+  fireEvent.click(within(await screen.findByRole("region", { name: "あなたの卓" })).getByRole("button", { name: "卓をひらく" }));
+  return screen.getByRole("region", { name: "卓" });
+}
+
 // 不完全な卓でも申告できた旧方式と、新方式の札待ちを比較する。
 function runningTable(count: number, status = "running") {
   event.status = status;
@@ -135,12 +149,14 @@ test("elapsed deadline hides entry actions even before status changes", async ()
 test("running ticket labels become waiting sentences after players in the same waiting table", async () => {
   runningTable(2);
   render(<MahjongCsView />);
-  const panel = await screen.findByRole("tabpanel");
+  // 「あなたの卓」は待っていることだけを伝え、誰を待っているかは卓の画面に出す
+  const mine = await screen.findByRole("region", { name: "あなたの卓" });
+  expect(within(mine).getByText("決勝に進みました。相手が決まるのを待っています")).toBeTruthy();
+  expect(screen.queryByText("予選A卓 1位")).toBeNull();
+  const panel = await openMine();
   const label = within(panel).getByText("予選A卓の1位を待っています");
-  const card = label.closest(".eb-glass");
-  expect(card).toBeTruthy();
-  expect(within(card as HTMLElement).getByText("勝ち上がり待ち")).toBeTruthy();
-  expect(within(card as HTMLElement).getByText("予選B卓の1位を待っています")).toBeTruthy();
+  expect(within(panel).getByText("勝ち上がり待ち")).toBeTruthy();
+  expect(within(panel).getByText("予選B卓の1位を待っています")).toBeTruthy();
   expect(within(panel).getByText("選手2").compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.queryByText("予選A卓 1位")).toBeNull();
 });
@@ -148,23 +164,25 @@ test("running ticket labels become waiting sentences after players in the same w
 test("new two-player table hides self reporting", async () => {
   runningTable(2);
   render(<MahjongCsView />);
-  await screen.findAllByText("決勝A卓");
-  expect(screen.queryByRole("button", { name: "結果を申告" })).toBeNull();
+  await screen.findByText("あなたは決勝A卓");
+  expect(screen.queryByRole("button", { name: /申告|入れる/ })).toBeNull();
+  expect(within(await openMine()).queryByRole("button", { name: /申告|入れる/ })).toBeNull();
 });
 
 test("four-player table opens the existing self-report sheet", async () => {
   runningTable(4);
   render(<MahjongCsView />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
   expect(await screen.findByText("最終持ち点")).toBeTruthy();
 });
 
 test("finished new event hides reporting even on an incomplete table", async () => {
   runningTable(4, "finished");
   render(<MahjongCsView />);
-  await screen.findAllByText("決勝A卓");
-  expect(screen.queryByRole("button", { name: "結果を申告" })).toBeNull();
+  await screen.findByText("あなたは決勝A卓");
+  expect(screen.queryByRole("button", { name: /申告|入れる/ })).toBeNull();
   expect(screen.queryByText("優勝")).toBeNull();
+  expect(within(await openMine()).queryByRole("button", { name: /申告|入れる|欠席/ })).toBeNull();
 });
 
 test("legacy two-player table still allows self reporting", async () => {
@@ -187,7 +205,7 @@ test.each(["POST", "DELETE"])("rejected %s shows a retry message and closes conf
   expect(screen.getByRole("button", { name: method === "POST" ? "参加する" : "参加をやめる" })).toBeEnabled();
 });
 
-/** 予選1卓（完了）＋決勝（札待ち）。既定では決勝タブが選ばれるので予選は selectRound で開く。 */
+/** 予選1卓（完了）＋決勝（札待ち）。今の画面（旧方式）は既定で決勝タブが選ばれるので予選は selectRound で開く。新しい画面は openTable で卓をひらく。 */
 function completedTable(advanceCount: number, type = "preliminary") {
   runningTable(4);
   const round = event.rounds[0];
@@ -203,7 +221,8 @@ function completedTable(advanceCount: number, type = "preliminary") {
   if (type !== "final") {
     event.rounds.push({
       type: "final", label: "決勝", advanceCount: 1,
-      matches: [{ matchId: "final", label: "決勝A卓", status: "reporting", pendingSeats: ["予選A卓 1位"], players: [] }],
+      // 卓の id は大会の中で重ならない（新しい画面は id で卓を引く。予選の卓が "final" を使っているので決勝は別の id）
+      matches: [{ matchId: "final2", label: "決勝A卓", status: "reporting", pendingSeats: ["予選A卓 1位"], players: [] }],
     });
   }
 }
@@ -219,8 +238,11 @@ test.each([1, 2, 3])("new completed table marks the top %s players as advancing"
   completedTable(advanceCount);
   render(<MahjongCsView />);
   await screen.findByRole("tablist");
-  const panel = selectRound("予選");
-  expect(within(panel).getByText(advanceCount === 1 ? "1卓・1位が決勝へ" : `1卓・上位${advanceCount}名が決勝へ`)).toBeTruthy();
+  // 通過人数は、トーナメント表の行き先の札と、卓の画面の見出し・進む先に出る
+  const goes = advanceCount === 1 ? "1位が" : `上位${advanceCount}名が`;
+  expect(screen.getByText(`${goes}決勝A卓へ`)).toBeTruthy();
+  const panel = openTable("予選A卓");
+  expect(within(panel).getAllByText(new RegExp(`^${goes}決勝へ`))).toHaveLength(2);
   for (let rank = 1; rank <= 4; rank++) {
     const r = row(panel, `選手${rank}`);
     expect(r.dataset.advanced === "true").toBe(rank <= advanceCount);
@@ -235,16 +257,21 @@ test("reporting table does not highlight provisional advancing ranks and hides p
   event.rounds[0].matches[0].status = "reporting";
   render(<MahjongCsView />);
   await screen.findByRole("tablist");
-  const panel = screen.getByRole("tabpanel");
+  // トーナメント表でも卓の画面でも、確定するまではほかの人の持ち点と着順を出さない（自分の行には自分が入れた持ち点が出る）
+  expect(screen.queryByText("30,000")).toBeNull();
+  const panel = await openMine();
+  expect(row(panel, "選手1").dataset.advanced).toBe("false");
   expect(row(panel, "選手2").dataset.advanced).toBe("false");
   expect(within(panel).queryByText("30,000")).toBeNull();
-  expect(within(row(panel, "選手1")).getByText("申告済み")).toBeTruthy();
+  expect(within(row(panel, "選手1")).getByText("あなた・申告済み")).toBeTruthy();
+  expect(within(row(panel, "選手2")).getByText("申告済み")).toBeTruthy();
+  expect(within(row(panel, "選手2")).queryByText("2")).toBeNull();
 });
 
 test("unreported players are marked as not yet reported", async () => {
   runningTable(4);
   render(<MahjongCsView />);
-  const panel = await screen.findByRole("tabpanel");
+  const panel = await openMine();
   expect(within(row(panel, "選手2")).getByText("まだ申告していません")).toBeTruthy();
 });
 
@@ -269,8 +296,9 @@ test("finished final shows the podium and marks the winner", async () => {
   expect(within(podium).getByText("選手2")).toBeTruthy();
   expect(within(podium).getByText("選手3")).toBeTruthy();
   expect(within(podium).queryByText("選手4")).toBeNull();
-  const panel = screen.getByRole("tabpanel");
-  expect(within(panel).getByText("1卓・1位が優勝")).toBeTruthy();
+  const panel = openTable("決勝A卓");
+  expect(within(panel).getByText("この卓の1位が優勝")).toBeTruthy();
+  expect(within(panel).getByText("1位が優勝")).toBeTruthy();
   expect(within(row(panel, "選手1")).getByText("優勝")).toBeTruthy();
   expect(row(panel, "選手2").dataset.advanced).toBe("false");
 });
@@ -301,7 +329,12 @@ test("finished status alone does not show provisional ranks on the podium", asyn
   await screen.findByRole("tablist");
   expect(screen.queryByRole("region", { name: "表彰台" })).toBeNull();
   expect(screen.queryByText("優勝")).toBeNull();
-  expect(within(screen.getByRole("tabpanel")).queryByText("42,000")).toBeNull();
+  expect(screen.queryByText("42,000")).toBeNull();
+  // 卓の画面でも、ほかの人の持ち点と着順は出さない
+  const panel = openTable("決勝A卓");
+  expect(within(panel).queryByText("30,000")).toBeNull();
+  expect(within(panel).queryByText("優勝")).toBeNull();
+  expect(row(panel, "選手2").dataset.advanced).toBe("false");
 });
 
 test("multi-round headings show 各卓 only when a round has several tables", async () => {
@@ -309,13 +342,24 @@ test("multi-round headings show 各卓 only when a round has several tables", as
   const round = event.rounds[0];
   round.matches.push({ ...round.matches[0], matchId: "B", label: "予選B卓",
     players: round.matches[0].players.map(p => ({ ...p, displayName: `B${p.displayName}`, isMe: false })) });
-  render(<MahjongCsView />);
+  // 今の画面（旧方式）: 見出しは「2卓・各卓…」
+  event.capacity = null;
+  const legacy = render(<MahjongCsView />);
   await screen.findByRole("tablist");
   expect(within(selectRound("予選")).getByText("2卓・各卓1位が決勝へ")).toBeTruthy();
+  legacy.unmount();
+  // 新しい画面（新方式）: A卓・B卓を左右に並べ、同じ行き先は1つの札にまとめる
+  event.capacity = 16;
+  event.rounds[1].matches[0].pendingSeats = ["予選A卓 1位", "予選B卓 1位"];
+  render(<MahjongCsView />);
+  await screen.findByRole("button", { name: /^予選B卓（/ });
+  expect(screen.getAllByText("1位が決勝A卓へ")).toHaveLength(1);
 });
 
 test("five rounds keep every label intact in a scrollable tab list", async () => {
   runningTable(4);
+  // ラウンドのタブは今の画面（旧方式とビリヤード）のもの。新方式の麻雀は新しい画面になったので、旧方式で確かめる
+  event.capacity = null;
   const labels = ["予選1回戦", "予選2回戦", "準々決勝", "準決勝", "決勝"];
   event.rounds = labels.map((label, i) => ({
     type: i === 4 ? "final" : "prelim", label, advanceCount: 1,
@@ -340,6 +384,8 @@ test("five rounds keep every label intact in a scrollable tab list", async () =>
 
 test("picked round resets to auto when the csEventId changes", async () => {
   completedTable(1);
+  // ラウンドのタブは今の画面（旧方式とビリヤード）のもの。新方式の麻雀は新しい画面になったので、旧方式で確かめる
+  event.capacity = null;
   render(<MahjongCsView />);
   await screen.findByRole("tablist");
   selectRound("予選");
@@ -351,6 +397,8 @@ test("picked round resets to auto when the csEventId changes", async () => {
 
 test("picked round resets to auto when the rounds are rebuilt", async () => {
   completedTable(1);
+  // ラウンドのタブは今の画面（旧方式とビリヤード）のもの。新方式の麻雀は新しい画面になったので、旧方式で確かめる
+  event.capacity = null;
   render(<MahjongCsView />);
   await screen.findByRole("tablist");
   selectRound("予選");
@@ -365,6 +413,13 @@ test("a second unfinished table of mine still offers reporting in the list", asy
   const round = event.rounds[0];
   round.matches.push({ ...round.matches[0], matchId: "B", label: "決勝B卓",
     players: round.matches[0].players.map((p, i) => ({ ...p, displayName: `B${p.displayName}`, isMe: i === 0 })) });
+  // 新しい画面（新方式）: 「あなたの卓」は1つ目の卓。2つ目の卓も、卓の画面をひらけば申告できる
+  const view = render(<MahjongCsView />);
+  expect(within(await screen.findByRole("region", { name: "あなたの卓" })).getByText("あなたは決勝A卓")).toBeTruthy();
+  expect(within(openTable("決勝B卓")).getByRole("button", { name: "点数を入れる" })).toBeTruthy();
+  view.unmount();
+  // 今の画面（旧方式）: 一覧では「あなたの卓」に出ている卓のボタンだけを省く
+  event.capacity = null;
   render(<MahjongCsView />);
   const mine = await screen.findByRole("region", { name: "あなたの卓" });
   expect(within(mine).getByText("決勝A卓")).toBeTruthy();
@@ -377,6 +432,8 @@ test("a second unfinished table of mine still offers reporting in the list", asy
 
 test("the round with my unfinished table is selected first", async () => {
   completedTable(1);
+  // ラウンドのタブは今の画面（旧方式とビリヤード）のもの。新方式の麻雀は新しい画面になったので、旧方式で確かめる
+  event.capacity = null;
   const final = event.rounds[1].matches[0];
   final.pendingSeats = [];
   final.players = Array.from({ length: 4 }, (_, i) => ({
@@ -396,6 +453,8 @@ test("the round with my unfinished table is selected first", async () => {
 
 test("without my table the first unfinished round is selected, then the last round", async () => {
   completedTable(1);
+  // ラウンドのタブは今の画面（旧方式とビリヤード）のもの。新方式の麻雀は新しい画面になったので、旧方式で確かめる
+  event.capacity = null;
   event.rounds[0].matches[0].players[0].isMe = false;
   render(<MahjongCsView />);
   expect(await screen.findByRole("tab", { name: "決勝" })).toHaveAttribute("aria-selected", "true");
@@ -404,6 +463,8 @@ test("without my table the first unfinished round is selected, then the last rou
 
 test("switching rounds shows only that round's tables and survives auto-refresh", async () => {
   completedTable(1);
+  // ラウンドのタブは今の画面（旧方式とビリヤード）のもの。新方式の麻雀は新しい画面になったので、旧方式で確かめる
+  event.capacity = null;
   render(<MahjongCsView />);
   await screen.findByRole("tablist");
   let panel = screen.getByRole("tabpanel");
@@ -424,9 +485,10 @@ test("new seeded player is labelled and gets a header legend", async () => {
   runningTable(4);
   event.rounds[0].matches[0].players[1].seed = true;
   render(<MahjongCsView />);
-  const panel = await screen.findByRole("tabpanel");
+  expect(await screen.findByText("S＝シード（予選免除）")).toBeTruthy();
+  expect(screen.getByText("選手2（S）")).toBeTruthy();
+  const panel = await openMine();
   expect(within(row(panel, "選手2")).getByText("シード")).toBeTruthy();
-  expect(screen.getByText("S＝シード（予選免除）")).toBeTruthy();
 });
 
 test("new seeded entrant gets a legend before brackets are published", async () => {
@@ -503,7 +565,7 @@ test.each([1, 2, 3])("新方式の申告シートは上位%s名の進出を2箇�
   event.rounds[0].type = "preliminary";
   event.rounds[0].advanceCount = advanceCount;
   render(<MahjongCsView />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
   expect(screen.getAllByText(new RegExp(`上位${advanceCount}名が次へ進出`))).toHaveLength(2);
   expect(screen.queryByText(/1着のみ/)).toBeNull();
 });
@@ -511,7 +573,7 @@ test.each([1, 2, 3])("新方式の申告シートは上位%s名の進出を2箇�
 test("新方式の決勝申告シートは進出を案内しない", async () => {
   runningTable(4);
   render(<MahjongCsView />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
   expect(screen.getAllByText("決勝です。1位が優勝です。", { exact: false })).toHaveLength(2);
   expect(screen.queryByText(/次へ進出|次のラウンドへ進出/)).toBeNull();
 });
@@ -529,11 +591,14 @@ test.each([1, 3])("卓の通過人数%sで強調し共通見出しを表示す�
   event.rounds[0].matches[0].advanceCount = n;
   render(<MahjongCsView />);
   await screen.findByRole("tablist");
-  const panel = selectRound("予選");
+  // 卓の通過人数（ラウンドの値より優先）が、行き先の札と卓の画面に出る
+  expect(screen.getByText(n === 1 ? "1位が決勝A卓へ" : "上位3名が決勝A卓へ")).toBeTruthy();
+  const panel = openTable("予選A卓");
   for (let rank = 1; rank <= 4; rank++) {
     expect(row(panel, `選手${rank}`).dataset.advanced === "true").toBe(rank <= n);
   }
-  expect(within(panel).getByText(n === 1 ? "1卓・1位が決勝へ" : "1卓・上位3名が決勝へ")).toBeTruthy();
+  expect(within(panel).getAllByText(n === 1 ? /^1位が決勝へ/ : /^上位3名が決勝へ/)).toHaveLength(2);
+  expect(within(panel).queryByText(/上位2名が/)).toBeNull();
 });
 test("通過人数が混在すると見出しから外して各卓に表示する", async () => {
   completedTable(2);
@@ -543,11 +608,16 @@ test("通過人数が混在すると見出しから外して各卓に表示す�
     players: round.matches[0].players.map(p => ({ ...p, displayName: `B${p.displayName}` })) });
   render(<MahjongCsView />);
   await screen.findByRole("tablist");
-  const panel = selectRound("予選");
-  expect(within(panel).getByText("2卓")).toBeTruthy();
-  expect(within(panel).queryByText(/各卓/)).toBeNull();
-  expect(within(within(panel).getByText("予選A卓").closest(".eb-glass") as HTMLElement).getByText("上位3名が決勝へ")).toBeTruthy();
-  expect(within(within(panel).getByText("予選B卓").closest(".eb-glass") as HTMLElement).getByText("上位2名が決勝へ")).toBeTruthy();
+  // 通過人数が違う行は、行き先の札を1つにまとめず卓ごとに出す
+  expect(screen.getByText("上位3名が決勝A卓へ")).toBeTruthy();
+  expect(screen.getByText("上位2名が決勝へ")).toBeTruthy();
+  expect(screen.queryByText(/各卓/)).toBeNull();
+  let panel = openTable("予選A卓");
+  expect(within(panel).getAllByText(/^上位3名が決勝へ/)).toHaveLength(2);
+  expect(row(panel, "選手3").dataset.advanced).toBe("true");
+  fireEvent.click(within(panel).getByRole("button", { name: "大会" }));
+  panel = openTable("予選B卓");
+  expect(within(panel).getAllByText(/^上位2名が決勝へ/)).toHaveLength(2);
   expect(row(panel, "B選手3").dataset.advanced).toBe("false");
 });
 test("申告シートはラウンドより卓の通過人数を優先する", async () => {
@@ -555,6 +625,6 @@ test("申告シートはラウンドより卓の通過人数を優先する", as
   event.rounds[0].type = "prelim";
   event.rounds[0].matches[0].advanceCount = 3;
   render(<MahjongCsView />);
-  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
   expect(screen.getAllByText(/上位3名が次へ進出/)).toHaveLength(2);
 });

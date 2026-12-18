@@ -29,13 +29,14 @@ export interface GameCsRules {
   loserArrow?: boolean;
   /** 申告の形。"winner"＝卓の2人が勝った人を申告し、一致したら確定（ビリヤード）。省略＝値を申告する今の動き */
   report?: "winner";
-  /** 実物の卓（A卓・B卓）。新しい画面の麻雀だけが使う。麻雀の新しい画面を出すまでは、どの種目にも設定しない */
+  /** 実物の卓。あれば編成の卓に「どの卓で何回目か」を割り当て、卓名もそこから作る。麻雀だけ。省略＝割り当てない */
   physicalTables?: ("A" | "B")[];
 }
 
 export const MAHJONG_CS_RULES: GameCsRules = {
   game: "mahjong", collection: "mahjongCsEvents", minSeats: 4, maxSeats: 4, maxAdvance: 3,
   tierLabels: ["M1", "M2", "M3"], scoreLabel: "持ち点", tiebreakLabel: "着順決め", unit: "点", reportLabel: "最終持ち点", writesPodium: false,
+  physicalTables: ["A", "B"],
 };
 
 export const POKER_CS_RULES: GameCsRules = {

@@ -1,5 +1,5 @@
 import { buildCsSchedule, CS_NEW_VIEW_GAMES, CS_PLAYFUL_GAMES } from "@/lib/csSchedule";
-import { DARTS_CS_RULES } from "@/lib/gameCsRules";
+import { DARTS_CS_RULES, MAHJONG_CS_RULES } from "@/lib/gameCsRules";
 import { ticketLabel } from "@/lib/mahjongCsBracket";
 import { canvasToRounds } from "@/lib/mahjongCsCanvas";
 
@@ -10,8 +10,8 @@ const semiFinal = [
   { type: "final", label: "決勝", matches: [m("f", "決勝卓", ["準決勝A卓 1位", "準決勝A卓 2位", "準決勝B卓 1位", "準決勝B卓 2位"])] },
 ];
 
-test("新しい画面にする種目は1か所で決める（麻雀はまだ今の画面。遊び心のある見た目も同じ）", () => {
-  expect([...CS_NEW_VIEW_GAMES]).toEqual(["poker", "darts", "billiards"]);
+test("新しい画面にする種目は1か所で決める（4種目とも。遊び心のある見た目も同じ）", () => {
+  expect([...CS_NEW_VIEW_GAMES]).toEqual(["poker", "darts", "mahjong", "billiards"]);
   expect([...CS_PLAYFUL_GAMES]).toEqual([...CS_NEW_VIEW_GAMES]);
 });
 
@@ -104,7 +104,7 @@ test("ダーツ: 本物の編成（2人・3人・4人の準々決勝 → シー�
 });
 
 // 麻雀（実物の卓が A卓・B卓の2つ）: 卓名は読み替えず、「どの卓の何回目か」を付ける
-const AB = ["A", "B"] as const;
+const AB = MAHJONG_CS_RULES.physicalTables;
 const mp = (matchId: string, label: string, place?: { table: "A" | "B"; turn: number } | null, pendingSeats: string[] = []) => ({ matchId, label, pendingSeats, place });
 
 test("麻雀: 卓名は「第n試合」に読み替えない（決勝卓もそのまま）。place があればそれを使い、回の数（of）を段ごとに付ける", () => {
@@ -148,4 +148,17 @@ test("麻雀: 空席の札は「予選A卓1の1位」と、どの卓の何位か
 
 test("ダーツ・ポーカーの順番には place を付けない", () => {
   expect(buildCsSchedule(semiFinal).items.every((i) => i.place === undefined)).toBe(true);
+});
+
+// 管理画面の確定（canvasToRounds）が出す本物の卓名・place・札で確かめる
+test("麻雀: 16人の本物の編成（予選4卓 → 準決勝2卓 → 決勝）は A1,B1,A2,B2 / A1,B1 / A1 で、名前・札・行き先がすべて卓名のまま", () => {
+  const t = (id: string, x: number, to: string | null) => ({ id, x, y: 0, advanceCount: 2, to, playerIds: to && id.startsWith("q") ? [1, 2, 3, 4].map((n) => `${id}-${n}`) : [] });
+  const { rounds, errors } = canvasToRounds([t("q1", 0, "s1"), t("q2", 1, "s1"), t("q3", 2, "s2"), t("q4", 3, "s2"), t("s1", 0, "f"), t("s2", 1, "f"), t("f", 0, null)], MAHJONG_CS_RULES);
+  expect(errors).toEqual([]);
+  const s = buildCsSchedule(rounds.map((r) => ({ ...r, matches: r.matches.map((match) => ({ ...match,
+    pendingSeats: (match.seats ?? []).flatMap((seat) => (seat?.kind === "ticket" ? [ticketLabel(rounds, seat.fromMatchId, seat.place)] : [])) })) })), AB);
+  expect(s.items.map((i) => `${i.title}=${i.place!.table}${i.place!.turn}`)).toEqual(
+    ["予選A卓1=A1", "予選B卓1=B1", "予選A卓2=A2", "予選B卓2=B2", "準決勝A卓=A1", "準決勝B卓=B1", "決勝卓=A1"]);
+  expect(["q1", "q2", "q3", "q4", "s1", "s2"].map((id) => s.destOf(id))).toEqual(["準決勝A卓", "準決勝A卓", "準決勝B卓", "準決勝B卓", "決勝卓", "決勝卓"]);
+  expect(s.seatText(ticketLabel(rounds, "q3", 2))).toBe("予選A卓2の2位");
 });

@@ -147,6 +147,8 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
               // 3ゲームの卓の同点の決着（1・0）は点数ではないので出さない
               values: m.status === "completed" && rules.game !== "mahjong" && !winner && !threeGames ? p.tiebreakPoints?.filter((v) => v != null) : undefined })),
           ...(typeof m.advanceCount === "number" ? { advanceCount: m.advanceCount } : {}),
+          // どの卓で何回目か（麻雀だけ。これが入る前に確定したCSは null）。他種目の応答にはキーを足さない
+          ...(rules.physicalTables ? { place: m.place ?? null } : {}),
           pendingSeats: (m.seats ?? []).flatMap((seat) =>
             seat?.kind === "ticket" && typeof seat.fromMatchId === "string" && !seat.lineUserId
               ? [ticketLabel(event.rounds, seat.fromMatchId, seat.place, winner)] : []),
