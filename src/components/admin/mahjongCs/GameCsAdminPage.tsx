@@ -296,6 +296,10 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
               )}
               {/* ブラケット */}
               <section className="space-y-5">
+                {/* 申告の状況は開いた時点の値。自動では取り直さない（一覧の取得はリーグ順位も読むので、定期的には呼ばない）。見たいときに押す */}
+                {selected.status === "running" && (
+                  <button disabled={busy} className={csButton} onClick={() => void fetchEvents()}>申告の状況を最新にする</button>
+                )}
                 {selected.rounds.length === 0 ? (
                   <div
                     className={

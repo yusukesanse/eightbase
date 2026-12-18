@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import SeasonMahjongCsPage from "@/app/admin/games/seasons/[seasonId]/mahjong-cs/page";
 import SeasonBilliardsCsPage from "@/app/admin/games/seasons/[seasonId]/billiards-cs/page";
 
@@ -34,6 +34,16 @@ describe("管理画面の申告の状況", () => {
     expect(rowOf("選手c")).toHaveTextContent("欠席（選手aが指定）");
     expect(rowOf("選手c")).not.toHaveTextContent(/まだ|申告済み/);
     expect(rowOf("選手d")).toHaveTextContent("申告済み 0");
+  });
+
+  test("「申告の状況を最新にする」を押すと取り直す（自動では取り直さない）", async () => {
+    const before = { matchId: "F", label: "決勝卓", status: "reporting", seats: seats(["a", "b", "c", "d"]), players: [pl("a"), pl("b"), pl("c"), pl("d")] };
+    mockAdmin(adminEvent([before]));
+    render(<SeasonMahjongCsPage />);
+    expect(await screen.findByText("申告 0/4")).toBeInTheDocument();
+    mockAdmin(adminEvent([{ ...before, players: [pl("a", { points: 30000 }), pl("b"), pl("c"), pl("d")] }]));
+    fireEvent.click(screen.getByRole("button", { name: "申告の状況を最新にする" }));
+    expect(await screen.findByText("申告 1/4")).toBeInTheDocument();
   });
 
   test("席が埋まっていない卓・確定した卓・進行中でない大会は、今までどおりの表示", async () => {
