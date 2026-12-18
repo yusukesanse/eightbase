@@ -50,7 +50,7 @@ export function matchOps({ match, round, next, manual, rules, running, own, hide
   const tiebreak = match.status === "tiebreak";
   const winner = rules.report === "winner";
   // 追加勝負の途中は、今の回の値まで出して「申告済み」
-  const reported = (p: PubCsPlayer) => (winner ? p.claimed === true : p.points != null && !p.tiebreakPending);
+  const reported = (p: PubCsPlayer) => (winner ? p.claimed === true : (p.points != null || p.games != null) && !p.tiebreakPending);
   // 欠席の操作は、申告できる自分の卓だけ。欠席にできるのは未申告の人で、点数の種目は自分が申告済みのとき（サーバーも同じ条件で確かめる）
   const canAbsent = own && !done && iAmIn && canReport && running;
   // 追加勝負の途中は、同じ同点の組で今の回を出し終えた人だけ（組の外の人は押せない）
@@ -86,7 +86,8 @@ export type MatchOps = ReturnType<typeof matchOps>;
 /** 選手の行の補足（欠席・申告済み・次のラウンドへ進出 など）。確定前は申告の状態、確定後は結果を出す。 */
 export function playerSub(p: PubCsPlayer, o: { tiebreakLabel: string; done: boolean; advanced: boolean; final: boolean; winner: boolean; third: boolean; toThird: boolean }) {
   // 勝者を申告する種目は確定まで points が空なので、申告済みかは claimed で見る
-  const reported = o.winner ? p.claimed === true : p.points != null;
+  // ダーツの3ゲームの卓は全員そろうまで points が空なので、3ゲームの値があれば申告済み
+  const reported = o.winner ? p.claimed === true : p.points != null || p.games != null;
   const sub = p.absent ? "欠席" : o.done
     ? o.advanced ? (o.third ? "3位" : o.final && p.rank === 1 ? "優勝" : "次のラウンドへ進出") : o.toThird ? "3位決定戦へ" : null
     : p.tied ? `同点・${o.tiebreakLabel}` : reported ? "申告済み" : "まだ申告していません";

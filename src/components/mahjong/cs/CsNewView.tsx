@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/eb";
 import type { CsGame, GameCsRules } from "@/lib/gameCsRules";
 import { CS_PLAYFUL_GAMES, buildCsSchedule, type CsSchedule, type CsScheduleItem } from "@/lib/csSchedule";
 import { advanceText, byRank, isDone, matchOps, nextRoundOf, passCountOf, podiumSlots, type MatchOps } from "./matchOps";
-import { AbsentConfirmSheet, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints } from "./MatchParts";
+import { AbsentConfirmSheet, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints, tiebreakLabelOf } from "./MatchParts";
+import { DARTS_GAME_FIELDS } from "@/lib/gameCs/dartsGames";
 import { BAND_FRAME, Ball, BilliardsArt, CsMascot, DART_TIP, Dart, FINAL_BG, FINAL_GOLD, GAME_COLOR, GOLD_ON_DARK, GameMark, Laurel, MahjongTableArt, MahjongTile, PLAY_INK, PLAY_LIME, Trophy, type BallNo, type TileFace } from "./CsArt";
 import type { PubCsEvent, PubCsMatch, PubCsPlayer, PubCsRound } from "./types";
 
@@ -71,7 +72,7 @@ function bubbleText(ops: MatchOps, match: PubCsMatch, waiting: PubCsPlayer[]) {
   const me = ops.me;
   if (!me || ops.done || me.absent || !ops.canReport) return null;
   if (ops.disputed) return "あれ？ちがうみたい";
-  if (ops.tiebreak) return match.tiebreakMine && !match.tiebreakSubmitted ? (ops.pickRank ? "着順を選んでね" : "もう1回だけ勝負！") : null;
+  if (ops.tiebreak) return match.threeGames ? "同点！選んでね" : match.tiebreakMine && !match.tiebreakSubmitted ? (ops.pickRank ? "着順を選んでね" : "もう1回だけ勝負！") : null;
   if (ops.reported(me)) return null;
   if (ops.final) return "勝てば優勝！";
   return waiting.length === 1 && waiting[0].isMe ? "あとはあなただけ！" : "終わったら入れてね";
@@ -201,7 +202,7 @@ function progress(match: PubCsMatch, ops: MatchOps) {
 function statusText(e: Entry, ops: MatchOps, rules: GameCsRules, schedule: CsSchedule, nextId: string | undefined) {
   if (ops.done) return "確定";
   if (ops.disputed) return "確認待ち";
-  if (ops.tiebreak) return `同点・${rules.tiebreakLabel}`;
+  if (ops.tiebreak) return `同点・${tiebreakLabelOf(e.match, rules)}`;
   const { reported, total } = progress(e.match, ops);
   if (ops.pendingSeats.length === 0 && reported > 0) return `${(rules.physicalTables ? WORDS.table : WORDS.match).playing} ${reported}/${total}`;
   if (e.match.matchId === nextId) return "次の試合";
@@ -244,7 +245,7 @@ function YourCard({ entries, mine, ops, rules, finished, hasPlace, actions, w, o
   const { reported, waiting } = progress(match, ops);
   const sub = ops.done ? "欠席で確定しています"
     : ops.pendingSeats.length > 0 ? (item.final ? "決勝に進みました。相手が決まるのを待っています" : "相手が決まるのを待っています")
-    : ops.tiebreak ? `同点のため${rules.game === "mahjong" ? "着順を決めます" : `${rules.tiebreakLabel}です`}`
+    : ops.tiebreak ? (match.threeGames ? "同点です。上になる人を選んで決めます" : `同点のため${rules.game === "mahjong" ? "着順を決めます" : `${rules.tiebreakLabel}です`}`)
     : ops.disputed ? "2人の申告が違います"
     : reported > 0 ? `いま${w.playing}です`
     // 実物の卓がある種目は、どの卓の何回目かを伝える（A卓・B卓は同時に進むので「前に何試合」とは数えない）
@@ -630,6 +631,38 @@ function BandArt({ game, final }: { game: CsGame; final: boolean }) {
   );
 }
 
+/**
+ * ダーツの3ゲームの結果（各自が入れた値と、全員そろったあとの順位ポイントの合計）。順位がどう出たかを見せるための表。
+ * 合計ptは全員そろうまで空（サーバーが points を入れない）。
+ */
+function DartsGamesTable({ players }: { players: PubCsPlayer[] }) {
+  const cell = "px-1 py-2 text-right tabular-nums";
+  return (
+    <section aria-label="3ゲームの結果" className="rounded-2xl bg-white px-3 py-3">
+      <h3 className="text-[15px] font-bold" style={{ color: MUTED }}>3ゲームの結果</h3>
+      <table className="mt-1 w-full text-[15px]" style={{ color: INK }}>
+        <thead>
+          <tr className="text-[13px]" style={{ color: MUTED }}>
+            <th className="py-1 text-left font-bold">名前</th>
+            {DARTS_GAME_FIELDS.map((f) => <th key={f.key} className="px-1 py-1 text-right font-bold"><abbr title={f.label} className="no-underline">{f.short}</abbr></th>)}
+            <th className="py-1 pl-1 text-right font-bold">合計</th>
+          </tr>
+        </thead>
+        <tbody>
+          {players.map((p, i) => (
+            <tr key={i} className="border-t border-[color:var(--eb-line)]">
+              <th scope="row" className="max-w-[7em] truncate py-2 text-left font-bold">{p.displayName}</th>
+              {DARTS_GAME_FIELDS.map((f) => <td key={f.key} className={cell}>{p.absent ? "—" : p.games ? fmtPoints(p.games[f.key]) : "まだ"}</td>)}
+              <td className="py-2 pl-1 text-right font-bold tabular-nums">{p.absent ? "欠席" : p.points != null ? `${p.points}pt` : "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-2 text-[13px]" style={{ color: MUTED }}>CU＝カウントアップ、01＝残りの点（少ないほうが上）、CR＝クリケット。ゲームごとに1位4pt・2位3pt・3位2pt・4位1pt。</p>
+    </section>
+  );
+}
+
 /** 試合の画面: 戻る・見出し・状態 → 帯 → この試合の○人（自分が一番上。申告のボタンは自分の枠の中）→ 進む先。 */
 function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, actions, nextMine, loserDest, onBack, onAbsent }: {
   entry: Entry; ops: MatchOps; schedule: CsSchedule; game: CsGame; rules: GameCsRules; busy: boolean; w: Words;
@@ -656,7 +689,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, acti
   // 「まだ」の名前は、自分を最後に「あなた」と出す
   const waitingNames = [...waiting.filter((p) => !p.isMe).map((p) => p.displayName), ...(waiting.some((p) => p.isMe) ? ["あなた"] : [])];
   const row = ({ p, index }: (typeof indexed)[number]) => (
-    <PlayerRow key={index} roomy p={p} tiebreakLabel={rules.tiebreakLabel} done={ops.done}
+    <PlayerRow key={index} roomy p={p} tiebreakLabel={tiebreakLabelOf(match, rules)} done={ops.done}
       advanced={ops.done && !p.absent && p.rank != null && p.rank <= ops.passCount} final={ops.final} winner={ops.winner} third={ops.third}
       toThird={ops.done && match.loserAdvances === true && p.rank === 2}
       action={absentRowAction(ops, p, index, busy, (i) => onAbsent(i, false), setAbsentAsk)} />
@@ -697,7 +730,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, acti
               ) : ops.pendingSeats.length > 0 ? (
                 <p className="text-[18px] font-bold">相手が決まるのを待っています</p>
               ) : ops.tiebreak ? (
-                <p className="text-[18px] font-bold">同点・{rules.tiebreakLabel}</p>
+                <p className="text-[18px] font-bold">同点・{tiebreakLabelOf(match, rules)}</p>
               ) : (
                 <>
                   <p className="flex flex-wrap items-baseline gap-x-2">
@@ -755,6 +788,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, acti
           </div>
         ))}
       </div>
+      {match.threeGames && match.players.some((p) => p.games) && <DartsGamesTable players={rows.map((x) => x.p)} />}
       <AbsentConfirmSheet target={absentAsk == null ? undefined : match.players[absentAsk]} busy={busy}
         onClose={() => setAbsentAsk(null)} onConfirm={() => onAbsent(absentAsk!, true)} />
       {/* 決勝は地が濃いので、案内と操作は白い面にのせる */}

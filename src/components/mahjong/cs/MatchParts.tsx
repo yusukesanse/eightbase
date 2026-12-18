@@ -18,6 +18,10 @@ export const MEDAL: Record<number, string> = { 1: "#d8a526", 2: "#b9c0c6", 3: "#
 export const GREEN_TINT = "rgba(35,147,94,.12)";
 export const GOLD_TINT = "rgba(216,165,38,.12)";
 export const fmtPoints = (n: number) => n.toLocaleString("en-US");
+/** ダーツの3ゲームの卓の同点: 上になる人を選ぶボタンの文言（決勝は順位、ほかは勝ち上がり） */
+export const DARTS_PICK_LABEL = (final: boolean) => (final ? "順位が上の人を選ぶ" : "勝ち上がる人を選ぶ");
+/** ダーツの3ゲームの卓では「追加スロー」をしないので、同点の呼び名を替える */
+export const tiebreakLabelOf = (match: { threeGames?: boolean }, rules: { tiebreakLabel: string }) => (match.threeGames ? "選んで決定" : rules.tiebreakLabel);
 
 /**
  * 画面に出す文の言い換え。既定は今の画面の文言のまま（1文字も変えない）。
@@ -194,6 +198,12 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
               {disputed ? "申告を出し直す" : match.myClaim != null ? "申告を修正" : reportLabel ?? "勝敗を申告"}
             </Button>
           </>
+        ) : tiebreak && match.threeGames ? (
+          // ダーツの3ゲームの卓: 同点は追加の勝負をせず、この試合の欠席でない誰かが上になる人を選ぶ
+          <>
+            <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-ink)]">合計ptが同点です。同点の人の中から、{ops.final ? "順位が上になる人" : "勝ち上がる人"}を選んでください</p>
+            <Button variant={gold ? "pay" : "primary"} onClick={onInput} className={main}>{DARTS_PICK_LABEL(ops.final)}</Button>
+          </>
         ) : tiebreak && !match.tiebreakMine ? (
           <p className="mt-3 text-[15px] font-bold text-[color:var(--eb-ink-muted)]">{pickRank ? "同点の人が着順を選んでいます" : `${rules.tiebreakLabel}待ち`}</p>
         ) : (
@@ -206,7 +216,7 @@ export function MatchActions({ ops, match, rules, mine = false, hideReport = fal
             <Button variant={gold ? "pay" : "primary"} onClick={onInput} className={main}>
               {tiebreak
                 ? match.tiebreakSubmitted ? "申告を修正" : pickRank ? "着順を選ぶ" : `${rules.tiebreakLabel}を申告`
-                : match.players.find((p) => p.isMe)?.points != null ? "申告を修正" : reportLabel ?? "結果を申告"}
+                : ops.me && ops.reported(ops.me) ? "申告を修正" : reportLabel ?? "結果を申告"}
             </Button>
           </>
         )
