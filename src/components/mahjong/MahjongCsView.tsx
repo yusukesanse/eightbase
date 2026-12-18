@@ -910,8 +910,18 @@ function DartsGamesSheet({ match, final, advancement, busy, error, onClose, onRe
   const w = useContext(CsWordsContext);
   const me = match.players.find((p) => p.isMe);
   const [edit, setEdit] = useState(match.status !== "tiebreak");
-  const [text, setText] = useState<Record<string, string>>(() => Object.fromEntries(
-    DARTS_GAME_FIELDS.map((f) => [f.key, me?.games ? String(me.games[f.key]) : ""])));
+  // 申告前の入力はシートを閉じても残す（同じ端末のこのタブの間だけ。申告済みなら申告した値を出す）
+  const draftKey = `csDartsDraft:${match.matchId}`;
+  const [text, setTextState] = useState<Record<string, string>>(() => {
+    if (me?.games) return Object.fromEntries(DARTS_GAME_FIELDS.map((f) => [f.key, String(me.games![f.key])]));
+    let draft: Record<string, string> = {};
+    try { draft = JSON.parse(sessionStorage.getItem(draftKey) ?? "{}") ?? {}; } catch { /* 読めなければ空から */ }
+    return Object.fromEntries(DARTS_GAME_FIELDS.map((f) => [f.key, typeof draft[f.key] === "string" ? draft[f.key] : ""]));
+  });
+  const setText = (next: Record<string, string>) => {
+    setTextState(next);
+    try { sessionStorage.setItem(draftKey, JSON.stringify(next)); } catch { /* 保存できなくても入力は続けられる */ }
+  };
   const [confirming, setConfirming] = useState(false);
   const [picked, setPicked] = useState<number | null>(null);
   const valid = DARTS_GAME_FIELDS.every((f) => text[f.key] !== "" && Number(text[f.key]) <= DARTS_GAME_MAX);
@@ -980,6 +990,7 @@ function DartsGamesSheet({ match, final, advancement, busy, error, onClose, onRe
           <p className="mb-3 text-[14px] text-[color:var(--eb-ink-muted)]">
             自分の3ゲームの点数を入れます（他の人の分は各自が申告）。{w("卓の全員が入れると、ゲームごとの順位から合計ptが自動で出ます。")}{advancement ?? ""}
           </p>
+          <p className="mb-3 text-[14px] font-bold text-[color:var(--eb-ink)]">画面を閉じても、入れた数字は残ります（「申告する」を押すまで送られません）。</p>
           {DARTS_GAME_FIELDS.map((f, i) => (
             <div key={f.key} className="mb-3">
               <label htmlFor={`cs-darts-${f.key}`} className="mb-1 block text-[15px] font-bold text-[color:var(--eb-ink)]">

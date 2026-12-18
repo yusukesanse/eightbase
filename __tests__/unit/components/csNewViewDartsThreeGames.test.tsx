@@ -86,3 +86,19 @@ test("1つの数で始まっている卓（threeGames なし）は今までの�
   expect(screen.getByLabelText("3ゲームの合計点")).toBeInTheDocument();
   expect(screen.queryByLabelText("カウントアップ")).toBeNull();
 });
+
+test("申告前に閉じても、入れた数字は残る（注意書きも出る）", async () => {
+  sessionStorage.clear();
+  mockGet(event([p("自分"), p("田中"), p("鈴木")]));
+  render(<MahjongCsView game="darts" />);
+  fireEvent.click(within(await yours()).getByRole("button", { name: "点数を入れる" }));
+  expect(screen.getByText(/画面を閉じても、入れた数字は残ります/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("カウントアップ"), { target: { value: "612" } });
+  fireEvent.change(screen.getByLabelText("01（ゼロワン）"), { target: { value: "40" } });
+  fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+  await waitFor(() => expect(screen.queryByLabelText("カウントアップ")).toBeNull());
+  fireEvent.click(within(await yours()).getByRole("button", { name: "点数を入れる" }));
+  expect(screen.getByLabelText("カウントアップ")).toHaveValue("612");
+  expect(screen.getByLabelText("01（ゼロワン）")).toHaveValue("40");
+  expect(screen.getByLabelText("クリケット")).toHaveValue("");
+});
