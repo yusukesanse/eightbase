@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
+import { unfold } from "./csTestHelpers";
 
 // 申告・欠席の直後に、更新前の表示が見えないこと: シートは CS を取り直し終えてから閉じる。
 // 2回目の GET /cs をテストから解決して、「取り直し中はシートが残る」「閉じた時点で新しい表示になっている」を確かめる。
@@ -31,12 +32,12 @@ function mockCs(game: string, before: unknown, after: unknown, patch: { ok: bool
 // 新しい画面の種目（CS_NEW_VIEW_GAMES）は、選手の行と欠席の操作が試合の画面（麻雀は卓の画面）にある。「あなたの卓」からひらいて、その画面を返す
 const myTable = async () => {
   const opened = screen.queryByRole("region", { name: /^(試合|卓)$/ });
-  if (opened) return opened;
+  if (opened) return unfold(opened);
   const card = await screen.findByRole("region", { name: "あなたの卓" });
   const open = within(card).queryByRole("button", { name: /^(試合|卓)をひらく$/ });
   if (!open) return card;
   fireEvent.click(open);
-  return screen.getByRole("region", { name: /^(試合|卓)$/ });
+  return unfold(screen.getByRole("region", { name: /^(試合|卓)$/ }));
 };
 
 afterEach(() => jest.restoreAllMocks());
@@ -47,7 +48,7 @@ test("申告: 取り直しが終わるまでシートは開いたままで送信
   render(<MahjongCsView />);
   // 新しいCS画面（CS_NEW_VIEW_GAMES）: まだ申告していない人のボタンは「点数を入れる」
   fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
-  fireEvent.change(screen.getByPlaceholderText("25000"), { target: { value: "32000" } });
+  fireEvent.change(screen.getByLabelText("最終持ち点"), { target: { value: "32000" } });
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await cs.reloading();
   // 送信中のボタンは「…」になり、押せない

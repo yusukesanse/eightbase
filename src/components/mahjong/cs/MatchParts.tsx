@@ -32,23 +32,20 @@ export const toMatchWords = (text: string) =>
   text.replace(/卓の全員/g, "この試合の全員").replace(/この卓/g, "この試合").replace(/同卓の人/g, "同じ試合の人").replace(/前の卓/g, "前の試合").replace(/次の卓/g, "次の試合");
 
 /** 選手の行: [着順] [アバター] [名前＋補足] [点数]。確定した卓だけ着順と点数を出す。roomy＝新しい画面の大きい行。 */
-export function PlayerRow({ p, tiebreakLabel = "", done, advanced, final, winner = false, third = false, toThird = false, action, roomy = false }: {
+export function PlayerRow({ p, tiebreakLabel = "", done, advanced, final, winner = false, third = false, toThird = false, action, fold = false, roomy = false }: {
   p: PubCsPlayer; tiebreakLabel?: string; done: boolean; advanced: boolean; final: boolean; winner?: boolean; third?: boolean; toThird?: boolean;
   /** 欠席にする／取り消す（同卓の人だけに出す） */
   action?: { label: string; ariaLabel: string; disabled?: boolean; onClick: () => void };
+  /** 新しい画面: 操作を行に並べず、行を押すとその下に開く（人を選ぶ → 操作。申告が遅いだけの人を押し間違えない）。false は今までどおり行の右に出す */
+  fold?: boolean;
   roomy?: boolean;
 }) {
   const { sub, reported } = playerSub(p, { tiebreakLabel, done, advanced, final, winner, third, toThird });
   const small = roomy ? "text-[13px]" : "text-[11px]";
-  return (
-    <div
-      data-cs-row
-      data-advanced={advanced ? "true" : "false"}
-      className={roomy
-        ? "flex min-h-[60px] items-center gap-3 rounded-2xl border border-[color:var(--eb-line)] px-3 py-2"
-        : "flex h-12 items-center gap-3 rounded-xl px-2"}
-      style={{ background: advanced ? GREEN_TINT : p.isMe ? GOLD_TINT : roomy ? "#fff" : "transparent" }}
-    >
+  const [open, setOpen] = useState(false);
+  const background = advanced ? GREEN_TINT : p.isMe ? GOLD_TINT : roomy ? "#fff" : "transparent";
+  const body = (
+    <>
       {/* 新しい画面の勝敗の種目（ビリヤード）は着順の数字を出さない（3位決定戦で「1 … 3位」と並ぶと順位に見える。右の 勝／敗 で伝える） */}
       {done && !(roomy && winner) && (
         <span
@@ -70,7 +67,7 @@ export function PlayerRow({ p, tiebreakLabel = "", done, advanced, final, winner
           <div className={`${roomy ? "text-[13px]" : "text-[12px]"} ${!done && reported ? "text-[color:var(--eb-green-text)]" : "text-[color:var(--eb-ink-muted)]"}`}>{sub}</div>
         )}
       </div>
-      {action && (
+      {action && !fold && (
         <button type="button" aria-label={action.ariaLabel} onClick={action.onClick} disabled={action.disabled}
           className={`h-11 shrink-0 rounded-xl px-2 font-bold text-[color:var(--eb-ink-muted)] underline disabled:opacity-40 ${roomy ? "text-[15px]" : "text-[14px]"}`}>
           {action.label}
@@ -86,6 +83,35 @@ export function PlayerRow({ p, tiebreakLabel = "", done, advanced, final, winner
           )}
         </span>
       )}
+    </>
+  );
+  // 操作のある行だけ押せる（ボタンの中にボタンは入れられないので、行のボタンと、その下に開く操作に分ける）
+  if (action && fold) {
+    return (
+      <div data-cs-row data-advanced={advanced ? "true" : "false"} className="rounded-2xl border border-[color:var(--eb-line)] px-3 py-2" style={{ background }}>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-[44px] w-full items-center gap-3 text-left">
+          {body}
+          <span aria-hidden="true" className="shrink-0 text-[14px] text-[color:var(--eb-ink-muted)]">{open ? "▲" : "▼"}</span>
+        </button>
+        {open && (
+          <button type="button" aria-label={action.ariaLabel} onClick={action.onClick} disabled={action.disabled}
+            className="mt-2 h-11 w-full rounded-xl border-2 border-[color:var(--eb-coral)] bg-white text-[15px] font-bold text-[color:var(--eb-coral-text)] disabled:opacity-40">
+            {action.label}
+          </button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div
+      data-cs-row
+      data-advanced={advanced ? "true" : "false"}
+      className={roomy
+        ? "flex min-h-[60px] items-center gap-3 rounded-2xl border border-[color:var(--eb-line)] px-3 py-2"
+        : "flex h-12 items-center gap-3 rounded-xl px-2"}
+      style={{ background }}
+    >
+      {body}
     </div>
   );
 }

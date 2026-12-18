@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
+import { unfold } from "./csTestHelpers";
 
 // ビリヤードの新しいCS画面: 1対1・勝った人を申告・点数なし・台は1台（「第n試合」）。
 // 準々決勝4試合 → 準決勝2試合 → 3位決定戦 → 決勝。公開データは今のまま（相手が誰を勝者にしたかは来ない）。
@@ -289,6 +290,9 @@ describe("欠席", () => {
   test("未申告の相手を欠席にできる（確認をはさむ）", async () => {
     show(start());
     const screenEl = await openMine();
+    // 「欠席にする」は行に並べず、その人の行を押してから出す
+    expect(within(screenEl).queryByRole("button", { name: "田中を欠席にする" })).toBeNull();
+    unfold(screenEl);
     fireEvent.click(within(screenEl).getByRole("button", { name: "田中を欠席にする" }));
     expect(screen.getByText("田中さんを欠席にします。欠席の人はこの試合で最下位になります")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "欠席にする" }));

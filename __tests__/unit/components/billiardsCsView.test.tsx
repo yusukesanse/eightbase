@@ -3,6 +3,7 @@ import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MahjongCsView } from "@/components/mahjong/MahjongCsView";
 import { BilliardsLeagueView } from "@/components/billiards/BilliardsLeagueView";
+import { backToBracket, unfold } from "./csTestHelpers";
 
 // CS タブ以外の中身はこのテストの対象外（通信を増やさないよう空にする）
 jest.mock("@/components/billiards/BilliardsLeagueBoard", () => ({ BilliardsLeagueBoard: () => null }));
@@ -118,7 +119,7 @@ test("準決勝は「勝者が決勝へ」（3位決定戦を飛ばす）、3位
   // 見出しの下と「進む先」の両方に出る
   expect(within(third).getAllByText("勝者が3位")).toHaveLength(2);
   expect(within(third).getByText("第1試合の敗者を待っています")).toBeInTheDocument();
-  fireEvent.click(within(third).getByRole("button", { name: "大会" }));
+  await backToBracket();
   const final = await openTile(/^決勝（勝者が優勝）/);
   expect(within(final).getByText("勝った人が優勝")).toBeInTheDocument();
   expect(within(final).getByText("第2試合の勝者を待っています")).toBeInTheDocument();

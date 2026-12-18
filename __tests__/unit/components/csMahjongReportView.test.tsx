@@ -35,7 +35,7 @@ test("新方式の申告シートは持ち点だけ。着順のボタンは出�
   expect(screen.queryByText("卓内順位")).toBeNull();
   expect(screen.queryByRole("button", { name: /着$/ })).toBeNull();
   expect(screen.getByText(/着順は持ち点から自動で決まります/)).toBeInTheDocument();
-  fireEvent.change(screen.getByPlaceholderText("25000"), { target: { value: "32000" } });
+  fireEvent.change(screen.getByLabelText("最終持ち点"), { target: { value: "32000" } });
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", points: 32000, expectedStatus: "reporting" }));
 });
@@ -44,7 +44,7 @@ test("「申告を修正」を押すと前回の持ち点がシートに入っ�
   mockGet(event(match({ players: [player("自分", true, -1200), player("相手1"), player("相手2"), player("相手3")] })));
   render(<MahjongCsView />);
   fireEvent.click(await screen.findByRole("button", { name: "申告を修正" }));
-  expect(screen.getByPlaceholderText("25000")).toHaveValue("1200");
+  expect(screen.getByLabelText("最終持ち点")).toHaveValue("1200");
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await waitFor(() => expect(sentBody().points).toBe(-1200));
 });
@@ -103,12 +103,49 @@ test("合計が100,000点でない卓は、卓の全員に合計を出して入�
   expect(within(card).getByRole("button", { name: "申告を修正" })).toBeInTheDocument();
 });
 
+test("「申告する」は空欄でも押せる。押したら送らずに、足りない所をボタンの上に書いて欄を赤くし、欄へフォーカスする", async () => {
+  mockGet(event(match()));
+  render(<MahjongCsView />);
+  fireEvent.click(await screen.findByRole("button", { name: "点数を入れる" }));
+  const input = screen.getByLabelText("最終持ち点");
+  // 薄い「25000」は出さない（入力済みに見える）。例は欄の上
+  expect(input).not.toHaveAttribute("placeholder");
+  expect(screen.getByText("例：25,000")).toBeInTheDocument();
+  const submit = screen.getByRole("button", { name: "申告する" });
+  expect(submit).toBeEnabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(submit);
+  expect(screen.getByRole("alert")).toHaveTextContent("持ち点を入れてください");
+  expect(input).toHaveFocus();
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  expect(fetch).not.toHaveBeenCalledWith("/api/mahjong/cs/match", expect.anything());
+  fireEvent.change(input, { target: { value: "32050" } });
+  expect(screen.getByRole("alert")).toHaveTextContent("持ち点は100点単位で入れてください");
+  fireEvent.change(input, { target: { value: "32000" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  // 「キャンセル」「申告する」は、スクロールする中身の外（シートの下）にある
+  expect(submit.closest(".overflow-y-auto")).toBeNull();
+  expect(input.closest(".overflow-y-auto")).not.toBeNull();
+  fireEvent.click(submit);
+  await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", points: 32000, expectedStatus: "reporting" }));
+});
+
+test("旧方式（定員なし）: 着順を選ばずに押したら、送らずに「卓内順位を選んでください」", async () => {
+  mockGet(event(match(), { capacity: null }));
+  render(<MahjongCsView />);
+  fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
+  fireEvent.change(screen.getByLabelText("最終持ち点"), { target: { value: "32000" } });
+  fireEvent.click(screen.getByRole("button", { name: "申告する" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("卓内順位を選んでください");
+  expect(fetch).not.toHaveBeenCalledWith("/api/mahjong/cs/match", expect.anything());
+});
+
 test("旧方式（定員なし）の麻雀は今までどおり着順も選ぶ", async () => {
   mockGet(event(match(), { capacity: null }));
   render(<MahjongCsView />);
   fireEvent.click(await screen.findByRole("button", { name: "結果を申告" }));
   expect(screen.getByText("卓内順位")).toBeInTheDocument();
-  fireEvent.change(screen.getByPlaceholderText("25000"), { target: { value: "32000" } });
+  fireEvent.change(screen.getByLabelText("最終持ち点"), { target: { value: "32000" } });
   fireEvent.click(screen.getByRole("button", { name: "2 着" }));
   fireEvent.click(screen.getByRole("button", { name: "申告する" }));
   await waitFor(() => expect(sentBody()).toEqual({ csEventId: "cs1", matchId: "A", points: 32000, rank: 2 }));

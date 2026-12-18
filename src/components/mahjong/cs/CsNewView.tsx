@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Avatar } from "@/components/ui/LineContact";
 import { Button } from "@/components/ui/eb";
 import type { CsGame, GameCsRules } from "@/lib/gameCsRules";
@@ -80,10 +80,11 @@ function bubbleText(ops: MatchOps, match: PubCsMatch, waiting: PubCsPlayer[]) {
 }
 
 /** 吹き出しとキャラクターの1行。言葉がないときはキャラクターだけ。onDark＝地が濃い決勝（黄緑の丸にのせる） */
-function MascotLine({ text, onDark = false }: { text: string | null; onDark?: boolean }) {
+function MascotLine({ text, onDark = false, onLime = false }: { text: string | null; onDark?: boolean; onLime?: boolean }) {
   return (
     <div className="ml-auto flex min-w-0 items-center gap-1.5">
-      {text && <p className="min-w-0 rounded-full border-2 border-[#212121] bg-white px-3 py-1 text-[13px] font-bold text-[#212121]">{text}</p>}
+      {/* ボタンに見えないよう枠は付けない（地だけ。黄緑の帯の上は白、ほかは薄い灰緑） */}
+      {text && <p className={`min-w-0 rounded-2xl px-3 py-1 text-[13px] font-bold text-[#212121] ${onLime || onDark ? "bg-white" : "bg-[#DEE7E2]"}`}>{text}</p>}
       <span aria-hidden="true" className={onDark ? "flex shrink-0 rounded-full bg-[#d9ff00] px-2.5 py-1.5" : "flex shrink-0"}><CsMascot size={onDark ? 34 : 40} /></span>
     </div>
   );
@@ -103,7 +104,11 @@ export function CsNewView(props: CsNewViewProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [tab, setTab] = useState<"bracket" | "players">("bracket");
   const rootRef = useRef<HTMLDivElement>(null);
-  const backTo = useRef<string | null>(null);
+  // 卓の画面を開いている間だけ、履歴に1段積む（LINE の戻る・端スワイプ・ブラウザの戻るでトーナメント表に戻れるように）。
+  // none＝積んでいない／pushed＝積んである／closing＝history.back() を呼んで popstate を待っている（二重に戻さない）
+  const hist = useRef<"none" | "pushed" | "closing">("none");
+  /** 卓を開く前のスクロール位置（戻ったらここへ） */
+  const scrollBack = useRef(0);
 
   const schedule = useMemo(() => buildCsSchedule(event.rounds, rules.physicalTables), [event.rounds, rules.physicalTables]);
   const w = rules.physicalTables ? WORDS.table : WORDS.match;
@@ -114,22 +119,38 @@ export function CsNewView(props: CsNewViewProps) {
   const open = openId == null ? undefined : entries.find((e) => e.match.matchId === openId);
   const playful = isPlayful(game);
 
+  // 卓の画面を閉じる道は1つ（ボタン・組み直し）。積んだ履歴があればそれを戻し、画面を切り替えるのは popstate の側（二重に積まない・余らせない）。
+  // アンマウント時は戻さない（ページ移動の途中で呼ぶと、移動先から戻ってしまう。残った1段は「戻る」が1回空振りするだけ）
+  const back = useCallback(() => {
+    if (hist.current === "closing") return;
+    if (hist.current === "pushed") { hist.current = "closing"; window.history.back(); } else setOpenId(null);
+  }, []);
+  useEffect(() => {
+    const onPop = () => { if (hist.current === "none") return; hist.current = "none"; setOpenId(null); };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
   // 見ていた試合が無くなったら（組み直し）大会へ戻す
-  useEffect(() => { if (openId != null && !open) setOpenId(null); }, [openId, open]);
-  // 試合をひらいたら先頭へ、大会へ戻ったら見ていた試合の位置へ（自動更新では動かさない。jsdom には scrollIntoView が無い）
+  useEffect(() => { if (openId != null && !open) back(); }, [openId, open, back]);
+  // 試合をひらいたら先頭へ、大会へ戻ったら開く前の位置へ（自動更新では動かさない。jsdom には scrollIntoView が無い）
   const shownId = useRef(openId);
   useEffect(() => {
     if (shownId.current === openId) return; // CSタブを開いただけのときは動かさない
     shownId.current = openId;
-    const tile = openId == null && backTo.current ? document.getElementById(`cs-match-${backTo.current}`) : null;
-    backTo.current = null;
-    if (tile) tile.scrollIntoView?.({ block: "center" });
+    if (openId == null) window.scrollTo(0, scrollBack.current);
     else rootRef.current?.scrollIntoView?.({ block: "start" });
   }, [openId]);
 
-  // 一覧の札からひらいたときだけ、戻ったときにその札の位置へ戻す（「あなたの卓」や「次の試合」のボタンからは先頭へ）
-  const fromTile = useRef(false);
-  const openMatch = (id: string, tile = false) => { fromTile.current = tile; setOpenId(id); };
+  // 大会の画面から開くときだけ、位置を覚えて履歴に1段積む（卓の画面から次の卓へ移るときは積み足さない）
+  const openMatch = (id: string) => {
+    if (hist.current === "closing") return;
+    if (openId == null) {
+      scrollBack.current = window.scrollY;
+      // state は null にしない（Next が自分の履歴として扱えるよう、今の state に重ねて積まれる）。URL は変えない
+      if (hist.current === "none") { window.history.pushState({ csMatch: id }, ""); hist.current = "pushed"; }
+    }
+    setOpenId(id);
+  };
   const winnerGame = rules.report === "winner";
   const reportLabel = winnerGame ? "勝った人を選ぶ" : `${rules.scoreLabel === "チップ" ? "チップ" : "点数"}を入れる`;
   // 敗者が進む先（3位決定戦）。札が埋まったあとは3位決定戦の名前で補う
@@ -138,15 +159,13 @@ export function CsNewView(props: CsNewViewProps) {
   const mine = entries.find((e) => e.match.matchId === myMatchId);
   // ひらいている試合が確定したあと、自分の次の試合への入口（自動では移動しない。席待ちの間も出す）
   const nextMine = open && mine && mine !== open && isDone(open.match) && !isDone(mine.match) ? mine : undefined;
-  // 自分の次の試合があるときは、戻った先は先頭（「あなたの卓」が見える位置）
-  const back = () => { backTo.current = fromTile.current && !nextMine ? openId : null; setOpenId(null); };
   const actions = (e: Entry, ops: MatchOps, gold = false, onLime = false) => (
     <MatchActions ops={ops} match={e.match} rules={rules} mine={e.match.matchId === myMatchId} demo={demo} busy={busy} reportLabel={e.match.threeGames ? "順位を入れる" : reportLabel} gold={gold} mainClass={playful ? (onLime ? PLAY_BTN_ON_LIME : PLAY_BTN) : undefined}
       onInput={() => props.onInput(e.match)} onRedoRequest={() => props.onRedoRequest(e.match)} />
   );
 
   return (
-    <div ref={rootRef} className="flex min-w-0 max-w-full scroll-mt-4 flex-col gap-4">
+    <div ref={rootRef} className="flex min-w-0 max-w-full scroll-mt-4 flex-col gap-4 pb-[calc(96px+env(safe-area-inset-bottom))]">
       {open ? (
         <MatchScreen key={open.match.matchId} entry={open} ops={opsOf(open)} schedule={schedule} game={game} rules={rules} busy={busy} w={w}
           notices={props.notices} actions={actions(open, opsOf(open), open.item.final)} onBack={back} loserDest={loserDestOf(open)}
@@ -176,11 +195,11 @@ export function CsNewView(props: CsNewViewProps) {
             ))}
           </div>
           <YourCard entries={entries} mine={mine} ops={mine ? opsOf(mine) : undefined} rules={rules} finished={props.finished} w={w}
-            hasPlace={props.myPlace != null} actions={mine ? actions(mine, opsOf(mine), false, true) : null} onOpen={(id) => openMatch(id)} />
-          {tab !== "bracket" ? <Players entries={entries} playful={playful} winner={winnerGame} />
+            hasPlace={props.myPlace != null} actions={mine ? actions(mine, opsOf(mine), false, true) : null} onOpen={openMatch} />
+          {tab !== "bracket" ? <Players entries={entries} playful={playful} winner={winnerGame} w={w} onOpen={openMatch} />
             : rules.physicalTables
-              ? <TableBracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} tables={rules.physicalTables} opsOf={opsOf} onOpen={(id) => openMatch(id, true)} />
-              : <Bracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} opsOf={opsOf} onOpen={(id) => openMatch(id, true)} />}
+              ? <TableBracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} tables={rules.physicalTables} opsOf={opsOf} onOpen={openMatch} />
+              : <Bracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} opsOf={opsOf} onOpen={openMatch} />}
         </>
       )}
     </div>
@@ -253,6 +272,8 @@ function YourCard({ entries, mine, ops, rules, finished, hasPlace, actions, w, o
     : item.place?.guessed ? "どの卓で何回目かは、会場で確認してください"
     : item.place ? (item.place.of > 1 ? `${item.place.table}卓の${item.place.turn}回目に対局します` : `${item.place.table}卓で対局します`)
     : before === 0 ? (item.no === 1 ? "最初の試合です" : "次の試合です") : `前に${before}試合あります`;
+  // 半荘が2回以上の卓だけ、回数を添える（1回のときは出さない）
+  const hanchan = !ops.done && (match.hanchanCount ?? 1) > 1 ? `・半荘${match.hanchanCount}回` : "";
   // 来ていない人がいて自分が欠席にできるときは、試合の画面でできることを知らせる（欠席の操作は選手の行にある）
   const canMarkSomeone = match.players.some((p) => ops.absentAction(p) === "mark");
   const playful = isPlayful(rules.game);
@@ -260,7 +281,7 @@ function YourCard({ entries, mine, ops, rules, finished, hasPlace, actions, w, o
   const subColor = playful ? PLAY_INK : "#5E4A14";
   // 帯の上の小さな英字（遊び心のある見た目だけ）: 始まる前・対戦中／決勝待ち。それ以外の状態では出さない
   const waitingFinal = !ops.done && item.final && ops.pendingSeats.length > 0;
-  const kicker = !playful || ops.done || ops.tiebreak ? null : ops.pendingSeats.length > 0 ? (waitingFinal ? "NEXT: FINAL" : null) : "YOUR MATCH";
+  const kicker = !playful || ops.done || ops.tiebreak ? null : ops.pendingSeats.length > 0 ? (waitingFinal ? "NEXT: FINAL" : null) : `あなたの${w.unit}`;
   return (
     <section aria-label="あなたの卓" className="rounded-[18px] border-2 px-[14px] py-3"
       style={playful ? { background: PLAY_LIME, borderColor: PLAY_INK } : { background: "#FBF0D2", borderColor: FINAL_GOLD }}>
@@ -270,14 +291,14 @@ function YourCard({ entries, mine, ops, rules, finished, hasPlace, actions, w, o
           {item.final ? "決勝" : item.place ? (item.place.guessed ? "卓" : `${item.place.table}卓`) : `第${item.no}`}
         </span>
         <div className="min-w-0 flex-1">
-          {kicker && <p className="text-[10px] font-bold leading-tight" style={{ ...unbounded, color: PLAY_INK }}>{kicker}</p>}
+          {kicker && <p className={`font-bold leading-tight ${waitingFinal ? "text-[10px]" : "text-[12px]"}`} style={waitingFinal ? { ...unbounded, color: PLAY_INK } : { color: PLAY_INK }}>{kicker}</p>}
           <p className="break-words text-[18px] font-bold leading-snug" style={{ color: INK }}>あなたは{item.title}</p>
-          <p className="text-[15px]" style={{ color: subColor }}>{sub}</p>
+          <p className="text-[15px]" style={{ color: subColor }}>{sub}{hanchan}</p>
         </div>
         {playful && !bubble && <CsMascot size={56} />}
       </div>
       {/* 言葉があるときは、ボタンのすぐ上の行に出す（見出しの幅をせまくしない） */}
-      {bubble && <div className="mt-2 flex"><MascotLine text={bubble} /></div>}
+      {bubble && <div className="mt-2 flex"><MascotLine text={bubble} onLime /></div>}
       {/* 黄緑の帯の上では、案内文（緑・灰・珊瑚）が読みにくいので墨にそろえる */}
       {playful ? <div className="[&_p]:!text-[#212121]">{actions}</div> : actions}
       {canMarkSomeone && <p className="mt-3 text-[15px]" style={{ color: subColor }}>来ていない人がいるときは、「{w.unit}をひらく」から欠席にできます。</p>}
@@ -361,9 +382,10 @@ function TableBracket({ entries, event, schedule, game, rules, tables, opsOf, on
   let rowNo = 0;
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 gap-2">
+      {/* 列の見出し（押せないので、塗らずに文字だけ） */}
+      <div className="-mb-2 grid grid-cols-2 gap-2">
         {tables.map((t) => (
-          <span key={t} className="flex h-9 items-center justify-center rounded-xl text-[16px] font-bold text-white" style={{ background: BAND_FRAME[game] }}>{t}卓</span>
+          <span key={t} className="text-center text-[14px] font-bold" style={{ color: MUTED }}>{t}卓</span>
         ))}
       </div>
       {event.rounds.map((round, ri) => {
@@ -429,6 +451,9 @@ function MatchTile({ entry, ops, status, schedule, game, compact = false, onOpen
   const dark = final;
   const shown = progress(match, ops);
   const playful = isPlayful(game);
+  const hanchan = (match.hanchanCount ?? 1) > 1 ? `半荘${match.hanchanCount}回` : "";
+  // 幅の狭い札の確定後: 名前は2行まで折り返し、点数は右で縦の中央（名前を1行で切らない）
+  const wrapName = compact && ops.done;
   return (
     <button type="button" onClick={onOpen} aria-label={`${item.title}（${status}）をひらく`}
       className="min-w-0 flex-1 self-start overflow-hidden rounded-[18px] pb-2 text-left shadow-[0_4px_10px_rgba(11,35,24,.14)]"
@@ -438,7 +463,7 @@ function MatchTile({ entry, ops, status, schedule, game, compact = false, onOpen
           <Laurel size={60}><Trophy size={26} /></Laurel>
           <span className="min-w-0 flex-1">
             <span className="block break-words text-[28px] font-black leading-tight" style={{ ...serif, color: "#F0C75E" }}>{bigTitle(item)}</span>
-            <span className="block text-[15px]" style={{ color: "#E9E4D8" }}>{item.place ? "" : `第${item.no}試合・`}{ops.done ? "確定" : status}</span>
+            <span className="block text-[15px]" style={{ color: "#E9E4D8" }}>{item.place ? "" : `第${item.no}試合・`}{hanchan && `${hanchan}・`}{ops.done ? "確定" : status}</span>
           </span>
         </span>
       ) : compact ? (
@@ -448,6 +473,7 @@ function MatchTile({ entry, ops, status, schedule, game, compact = false, onOpen
           <span className="shrink-0 text-[14px] font-bold" style={{ color: GOLD_ON_DARK }}>
             {ops.done ? "確定" : ops.tiebreak ? "同点" : ops.pendingSeats.length > 0 ? "" : shown.reported > 0 ? `${shown.reported}/${shown.total}` : `${match.players.length}人`}
           </span>
+          {hanchan && <span className="w-full text-[13px] font-bold text-white">{hanchan}</span>}
         </span>
       ) : (
         <span className="flex items-center justify-between gap-2 py-[9px] pl-[14px] pr-3" style={{ background: GAME_COLOR[game] }}>
@@ -461,12 +487,12 @@ function MatchTile({ entry, ops, status, schedule, game, compact = false, onOpen
           const tint = playful && p.isMe ? PLAY_LIME : advanced ? "#DDEFE5" : p.isMe ? "#FBF0D2" : undefined;
           const color = tint ? INK : dark ? "#E9E4D8" : INK;
           return (
-            // 幅の狭い札は、名前と持ち点が1行に入らないときに持ち点を次の行へ送る（名前を削らない）
-            <span key={i} className={`flex min-w-0 items-center gap-1.5 rounded-[10px] px-1.5 ${compact ? "min-h-9 flex-wrap py-1" : "h-9"}`} style={{ background: tint }}>
+            // 幅の狭い札は、確定前は名前と状態が1行に入らないときに状態を次の行へ送る（名前を削らない）
+            <span key={i} className={`flex min-w-0 items-center gap-1.5 rounded-[10px] px-1.5 ${wrapName ? "min-h-9 py-1" : compact ? "min-h-9 flex-wrap py-1" : "h-9"}`} style={{ background: tint }}>
               {ops.done && !ops.winner && <span className="w-4 shrink-0 text-center text-[14px] font-bold tabular-nums" style={{ color }}>{p.absent ? "—" : p.rank ?? "—"}</span>}
               {/* 決勝の黒い札は、写真の無い人の印が沈むので白い地にのせる。幅の狭い札の確定後は、着順と持ち点を優先して写真を省く */}
               {!(compact && ops.done) && <Avatar src={p.pictureUrl} name={p.displayName} size={26} style={dark && !tint ? { background: "#fff" } : undefined} />}
-              <span className={`flex-1 truncate text-[15px] font-bold ${compact ? "min-w-[3em]" : "min-w-0"}`} style={{ color }}>{p.displayName}{p.seed ? "（S）" : ""}</span>
+              <span className={`flex-1 text-[15px] font-bold ${wrapName ? "line-clamp-2 min-w-0 break-all leading-tight" : compact ? "min-w-[3em] truncate" : "min-w-0 truncate"}`} style={{ color }}>{p.displayName}{p.seed ? "（S）" : ""}</span>
               <span className={`shrink-0 text-[14px] font-bold tabular-nums ${compact ? "ml-auto" : ""}`} style={{ color }}>
                 {p.absent ? "欠席" : ops.done ? (ops.winner ? (p.rank === 1 ? "勝ち" : p.rank != null ? "負け" : "") : p.points != null ? fmtPoints(p.points) : "") : ops.tiebreak ? (p.tied ? "同点" : "") : ops.reported(p) ? "申告" : ""}
               </span>
@@ -485,8 +511,8 @@ function MatchTile({ entry, ops, status, schedule, game, compact = false, onOpen
   );
 }
 
-/** 選手の一覧: 勝ち残り／ここまで。名前・今いる試合・順位（選手ごとの詳細画面は作らない）。 */
-function Players({ entries, playful, winner }: { entries: Entry[]; playful: boolean; winner: boolean }) {
+/** 選手の一覧: 勝ち残り／ここまで。名前・今いる試合・順位。行を押すと、その人が今いる試合（終わった人は最後の試合）の画面をひらく。 */
+function Players({ entries, playful, winner, w, onOpen }: { entries: Entry[]; playful: boolean; winner: boolean; w: Words; onOpen: (id: string) => void }) {
   // 同じ人は最後に出てくる試合で見る（勝ち上がると次の試合の席に入る）
   const last = new Map<string | PubCsPlayer, { p: PubCsPlayer; e: Entry }>();
   for (const e of entries) for (const p of e.match.players) last.set(playerKey(p), { p, e });
@@ -502,14 +528,16 @@ function Players({ entries, playful, winner }: { entries: Entry[]; playful: bool
     <section aria-label={label} className="flex flex-col gap-2">
       <h3 className="text-[18px] font-bold" style={{ color: INK }}>{label} <span className="text-[14px] font-normal" style={{ color: MUTED }}>{rows.length}人</span></h3>
       {rows.map((row, i) => (
-        <div key={i} className={`flex min-h-[56px] items-center gap-3 rounded-2xl px-3 py-2 ${playful ? "border-2 border-[#212121]" : "border border-[color:var(--eb-line)]"}`}
+        <button key={i} type="button" onClick={() => onOpen(row.e.match.matchId)} aria-label={`${row.p.displayName}の${w.unit}（${text(row)}）をひらく`}
+          className={`flex min-h-[56px] items-center gap-3 rounded-2xl px-3 py-2 text-left ${playful ? "border-2 border-[#212121]" : "border border-[color:var(--eb-line)]"}`}
           style={{ background: row.p.isMe ? (playful ? PLAY_LIME : "#FBF0D2") : "#fff" }}>
           <Avatar src={row.p.pictureUrl} name={row.p.displayName} size={36} />
           <span className="min-w-0 flex-1 truncate text-[16px] font-bold" style={{ color: INK }}>
             {row.p.displayName}{row.p.isMe && <span className={`ml-1.5 text-[13px] ${playful ? "text-[#212121]" : "text-[color:var(--eb-gold-text)]"}`}>あなた</span>}
           </span>
           <span className="shrink-0 text-[15px]" style={{ color: MUTED }}>{text(row)}</span>
-        </div>
+          <span aria-hidden="true" className="shrink-0 text-[20px] leading-none" style={{ color: MUTED }}>›</span>
+        </button>
       ))}
     </section>
   );
@@ -670,10 +698,16 @@ function DartsGamesTable({ players }: { players: PubCsPlayer[] }) {
  * 管理者が結果を入れた卓は半荘ごとの値が無い（合計だけ）。その人の半荘ごとの欄と連対は「—」。
  */
 function HanchanTable({ players, count, done }: { players: PubCsPlayer[]; count: number; done: boolean }) {
-  const cell = "px-1 py-2 text-right tabular-nums";
+  // 名前の列を広く取るため、点数の列は詰める（桁区切りは残す・折り返さない）
+  const cell = "whitespace-nowrap px-0.5 py-2 text-right text-[13px] tabular-nums";
   const rentai = hanchanRentai(players.map((p) => p.hanchanPoints));
   const ready = done || players.every((p) => p.absent || p.hanchanPoints);
   const n = (v: number) => v.toLocaleString("en-US");
+  // 管理者が持ち点の合計で入れた卓は半荘ごとの値が無い。全部「—」の表は結果が消えたように見えるので、表を出さずに一言で伝える
+  // （全員欠席で確定した卓は管理者の入力ではないので、持ち点のある人がいるときだけ）
+  if (done && players.every((p) => !p.hanchanPoints) && players.some((p) => !p.absent && p.points != null)) {
+    return <p className="rounded-2xl bg-white px-3 py-3 text-[15px]" style={{ color: INK }}>この卓は管理者が持ち点の合計で入力しました</p>;
+  }
   return (
     <section aria-label={`半荘${count}回の結果`} className="rounded-2xl bg-white px-3 py-3">
       <h3 className="text-[15px] font-bold" style={{ color: MUTED }}>半荘{count}回の結果</h3>
@@ -682,18 +716,19 @@ function HanchanTable({ players, count, done }: { players: PubCsPlayer[]; count:
           <thead>
             <tr className="text-[13px]" style={{ color: MUTED }}>
               <th className="py-1 text-left font-bold">名前</th>
-              {Array.from({ length: count }, (_, k) => <th key={k} className="px-1 py-1 text-right font-bold">第{k + 1}</th>)}
-              <th className="px-1 py-1 text-right font-bold">合計</th>
-              <th className="py-1 pl-1 text-right font-bold">連対</th>
+              {Array.from({ length: count }, (_, k) => <th key={k} className="whitespace-nowrap px-0.5 py-1 text-right font-bold">第{k + 1}</th>)}
+              <th className="whitespace-nowrap px-0.5 py-1 text-right font-bold">合計</th>
+              <th className="whitespace-nowrap py-1 pl-0.5 text-right font-bold">連対</th>
             </tr>
           </thead>
           <tbody>
             {players.map((p, i) => (
               <tr key={i} className="border-t border-[color:var(--eb-line)]">
-                <th scope="row" className="max-w-[6em] truncate py-2 text-left font-bold">{p.displayName}</th>
+                {/* th（表のセル）には行数の制限が効かないので、中の span で2行までにする */}
+                <th scope="row" className="py-2 pr-1 text-left font-bold"><span className="line-clamp-2 break-all leading-tight">{p.displayName}</span></th>
                 {Array.from({ length: count }, (_, k) => <td key={k} className={cell}>{p.hanchanPoints ? n(p.hanchanPoints[k]) : p.absent || done || p.points != null ? "—" : "まだ"}</td>)}
                 <td className={`${cell} font-bold`}>{p.points != null ? n(p.points) : p.absent ? "欠席" : "—"}</td>
-                <td className="py-2 pl-1 text-right tabular-nums">{p.hanchanPoints && ready ? `${rentai[i]}回` : "—"}</td>
+                <td className="whitespace-nowrap py-2 pl-0.5 text-right text-[13px] tabular-nums">{p.hanchanPoints && ready ? `${rentai[i]}回` : "—"}</td>
               </tr>
             ))}
           </tbody>
@@ -722,7 +757,9 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, acti
   const rows = ops.done ? [...indexed].sort((a, b) => (a.p.rank ?? 99) - (b.p.rank ?? 99))
     : [...indexed.filter((x) => x.p.isMe), ...indexed.filter((x) => !x.p.isMe)];
   const seats = match.players.length + ops.pendingSeats.length;
-  const status = ops.done ? "確定" : ops.disputed ? "確認待ち" : ops.tiebreak ? "同点" : ops.pendingSeats.length > 0 ? "勝ち上がり待ち" : reported > 0 ? w.playing : "これから";
+  const status = ops.done ? "確定" : ops.disputed ? "確認待ち" : ops.tiebreak ? "同点" : ops.pendingSeats.length > 0 ? "勝ち上がり待ち"
+    // 席がそろって申告できる卓は、まだ誰も申告していなくても対局中（「これから」は始められない卓だけ）
+    : ops.canReport || reported > 0 ? w.playing : "これから";
   const dest = ops.final || ops.third ? null : schedule.destOf(match.matchId, ops.winner ? "勝者" : undefined);
   const final = item.final;
   const ink = final ? "#fff" : INK;
@@ -733,7 +770,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, acti
     <PlayerRow key={index} roomy p={p} tiebreakLabel={tiebreakLabelOf(match, rules)} done={ops.done}
       advanced={ops.done && !p.absent && p.rank != null && p.rank <= ops.passCount} final={ops.final} winner={ops.winner} third={ops.third}
       toThird={ops.done && match.loserAdvances === true && p.rank === 2}
-      action={absentRowAction(ops, p, index, busy, (i) => onAbsent(i, false), setAbsentAsk)} />
+      action={absentRowAction(ops, p, index, busy, (i) => onAbsent(i, false), setAbsentAsk)} fold />
   );
   // 確定前は、自分の行を金の枠にして、案内と申告のボタンをその中に出す
   const mine = !ops.done ? rows.find((x) => x.p.isMe) : undefined;
@@ -744,8 +781,10 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, acti
   return (
     <section aria-label={w.unit} className={`flex min-w-0 flex-col gap-4 ${final ? "-mx-4 px-4 pb-6 pt-2" : ""}`}
       style={final ? { background: `linear-gradient(180deg, #2A251E 0%, ${FINAL_BG} 100%)` } : undefined}>
-      <button type="button" onClick={onBack} className="-mb-2 flex h-11 items-center gap-1 self-start pr-3 text-[16px] font-bold" style={{ color: ink }}>
-        <span aria-hidden="true" className="text-[22px] leading-none">‹</span>大会
+      {/* 下へ送っても届くよう上に固定する。決勝の濃い地でも読めるよう白い面にのせる */}
+      <button type="button" onClick={onBack}
+        className="sticky top-2 z-10 -mb-2 flex h-11 items-center gap-1 self-start rounded-full border border-[color:var(--eb-line)] bg-white pl-3 pr-4 text-[16px] font-bold" style={{ color: INK }}>
+        <span aria-hidden="true" className="text-[22px] leading-none">‹</span>トーナメント表
       </button>
       <header className="flex items-center gap-3">
         {final ? <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full" style={{ background: FINAL_GOLD }}><Trophy size={28} /></span> : <GameMark game={game} />}
@@ -823,6 +862,10 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, acti
         {final ? <div className="flex flex-col gap-2 rounded-[22px] bg-white p-2 empty:hidden">{others}</div>
           // 遊び心のある見た目: ほかの人の枠は墨の2px（共有の行の部品は変えず、ここで枠だけ上書きする）
           : playful ? <div className="flex flex-col gap-2 empty:hidden [&_[data-cs-row]]:border-2 [&_[data-cs-row]]:border-[#212121]">{others}</div> : others}
+        {/* 欠席にできるのは自分の申告のあと（点数の種目）。申告前にも、できることだけ知らせておく */}
+        {ops.canAbsent && !ops.winner && !ops.tiebreak && ops.me && !ops.me.absent && !ops.reported(ops.me) && (
+          <p className="text-[15px]" style={{ color: muted }}>来ていない人がいたら、自分の申告のあとで欠席にできます</p>
+        )}
         {ops.pendingSeats.map((seat, i) => (
           <div key={`s${i}`} className="flex min-h-[48px] items-center rounded-2xl border border-dashed border-[#9DB3A8] px-3 text-[15px]" style={{ color: muted }}>
             {schedule.seatText(seat).replace(/\s+(\d+位|勝者|敗者)$/, "の$1")}を待っています

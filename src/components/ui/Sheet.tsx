@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 /**
@@ -34,6 +34,7 @@ export function BottomSheet({
   children,
   closeButton = true,
   dismissible = true,
+  keyboardAware = false,
 }: {
   open: boolean;
   title?: string;
@@ -43,6 +44,11 @@ export function BottomSheet({
   closeButton?: boolean;
   /** false ならスクリム/Escでは閉じない（明示ボタンのみ）。 */
   dismissible?: boolean;
+  /**
+   * true なら、画面のキーボードが出ている間はシートをキーボードの上へ寄せる（下に固定したボタンが隠れないように）。
+   * iOS はキーボードが出ても fixed の基準が縮まないので、visualViewport で見えている範囲を測る。無い環境では何もしない。
+   */
+  keyboardAware?: boolean;
 }) {
   useEffect(() => {
     if (!open || !dismissible) return;
@@ -53,19 +59,38 @@ export function BottomSheet({
     return () => document.removeEventListener("keydown", onKey);
   }, [open, onClose, dismissible]);
 
+  // キーボードに隠れている下端の高さと、見えている高さ（隠れていなければ null）
+  const [keyboard, setKeyboard] = useState<{ inset: number; height: number } | null>(null);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!open || !keyboardAware || !vv) return;
+    const update = () => {
+      const inset = Math.round(window.innerHeight - vv.height - vv.offsetTop);
+      setKeyboard(inset > 0 ? { inset, height: vv.height } : null);
+    };
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+      setKeyboard(null);
+    };
+  }, [open, keyboardAware]);
+
   if (!open) return null;
 
   // body 直下へ出す。backdrop-filter を持つカード（eb-glass 等）の中で開くと fixed がカード基準になり、シートがカード内に閉じ込められる
   return createPortal(
     <div
       className="fixed inset-0 z-[80] flex items-end justify-center"
-      style={{ background: SCRIM, animation: "ebFadeIn 160ms ease-out" }}
+      style={{ background: SCRIM, animation: "ebFadeIn 160ms ease-out", paddingBottom: keyboard?.inset }}
       onClick={dismissible ? onClose : undefined}
     >
       <div
         className="w-full max-w-md rounded-t-[28px] shadow-xl flex flex-col"
         style={{
-          maxHeight: "88vh",
+          maxHeight: keyboard ? keyboard.height - 8 : "88vh",
           background: "rgba(255,255,255,.96)",
           backdropFilter: "blur(24px)",
           WebkitBackdropFilter: "blur(24px)",
