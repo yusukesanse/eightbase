@@ -165,7 +165,7 @@ export function CsNewView(props: CsNewViewProps) {
   );
 
   return (
-    <div ref={rootRef} className="flex min-w-0 max-w-full scroll-mt-4 flex-col gap-4 pb-[calc(96px+env(safe-area-inset-bottom))]">
+    <div ref={rootRef} className="flex min-w-0 max-w-full scroll-mt-4 flex-col gap-4">
       {open ? (
         <MatchScreen key={open.match.matchId} entry={open} ops={opsOf(open)} schedule={schedule} game={game} rules={rules} busy={busy} w={w}
           notices={props.notices} actions={actions(open, opsOf(open), open.item.final)} onBack={back} loserDest={loserDestOf(open)}

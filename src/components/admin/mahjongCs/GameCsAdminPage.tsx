@@ -328,6 +328,9 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                           const reported = (p: MahjongCsMatch["players"][number]) =>
                             (byWinner ? m.claims?.[p.lineUserId] != null : p.points != null || p.dartsGames != null);
                           const present = m.players.filter((p) => !p.absent);
+                          const reportedCount = present.filter(reported).length;
+                          // 麻雀: 全員が申告済みなのに確定していない＝持ち点の合計が合わず、サーバーが確定しなかった（「申告 4/4」のままだと止まった理由が分からない）
+                          const totalMismatch = rules.game === "mahjong" && present.length > 0 && reportedCount === present.length;
                           return (
                           <div
                             key={m.matchId}
@@ -364,7 +367,7 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                       : m.status === "tiebreak"
                                         ? `${rules.tiebreakLabel}待ち`
                                         : progress
-                                          ? `申告 ${present.filter(reported).length}/${present.length}`
+                                          ? totalMismatch ? "合計が合いません" : `申告 ${reportedCount}/${present.length}`
                                           : "結果待ち"}
                                 </span>
                                 {/* 札の席が全部埋まった卓だけ（麻雀は4席） */}

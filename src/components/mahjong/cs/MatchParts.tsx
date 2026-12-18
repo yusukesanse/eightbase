@@ -94,7 +94,7 @@ export function PlayerRow({ p, tiebreakLabel = "", done, advanced, final, winner
           <span aria-hidden="true" className="shrink-0 text-[14px] text-[color:var(--eb-ink-muted)]">{open ? "▲" : "▼"}</span>
         </button>
         {open && (
-          <button type="button" aria-label={action.ariaLabel} onClick={action.onClick} disabled={action.disabled}
+          <button type="button" aria-label={action.ariaLabel} onClick={() => { action.onClick(); setOpen(false); }} disabled={action.disabled}
             className="mt-2 h-11 w-full rounded-xl border-2 border-[color:var(--eb-coral)] bg-white text-[15px] font-bold text-[color:var(--eb-coral-text)] disabled:opacity-40">
             {action.label}
           </button>

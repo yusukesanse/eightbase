@@ -36,6 +36,22 @@ describe("管理画面の申告の状況", () => {
     expect(rowOf("選手d")).toHaveTextContent("申告済み 0");
   });
 
+  test("麻雀: 欠席でない全員が申告済みなのに確定していない卓は「合計が合いません」（「申告 4/4」のまま止まって見えない）", async () => {
+    mockAdmin(adminEvent([{ matchId: "F", label: "決勝卓", status: "reporting", seats: seats(["a", "b", "c", "d"]),
+      players: [pl("a", { points: 40000 }), pl("b", { points: 30000 }), pl("c", { absent: true, absentBy: "a" }), pl("d", { points: 20000 })] }]));
+    render(<SeasonMahjongCsPage />);
+    expect(await screen.findByText("合計が合いません")).toBeInTheDocument();
+    expect(screen.queryByText(/^申告 /)).toBeNull();
+  });
+
+  test("ビリヤード: 全員が申告済みでも今までどおり「申告 n/m」", async () => {
+    mockAdmin(adminEvent([{ matchId: "F", label: "決勝", status: "reporting", seats: seats(["a", "b"]), claims: { a: "a", b: "b" },
+      players: [pl("a"), pl("b")] }]));
+    render(<SeasonBilliardsCsPage />);
+    expect(await screen.findByText("申告 2/2")).toBeInTheDocument();
+    expect(screen.queryByText("合計が合いません")).toBeNull();
+  });
+
   test("「申告の状況を最新にする」を押すと取り直す（自動では取り直さない）", async () => {
     const before = { matchId: "F", label: "決勝卓", status: "reporting", seats: seats(["a", "b", "c", "d"]), players: [pl("a"), pl("b"), pl("c"), pl("d")] };
     mockAdmin(adminEvent([before]));

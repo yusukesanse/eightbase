@@ -115,7 +115,13 @@ describe("7: 欠席にする", () => {
     // 押したあとの確認は今までどおり
     fireEvent.click(mark);
     expect(screen.getByText("鈴木さんを欠席にします。欠席の人はこの卓で最下位になります")).toBeInTheDocument();
+    // 操作を押したら行は閉じる（確認シートを戻ったあとに、開いたままの操作が残らない）
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(within(view).queryByRole("button", { name: "鈴木を欠席にする" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "戻る" }));
+    // もう一度押せば開き、さらに押すと閉じる
+    fireEvent.click(row);
+    expect(within(view).getByRole("button", { name: "鈴木を欠席にする" })).toBeInTheDocument();
     fireEvent.click(row);
     expect(within(view).queryByRole("button", { name: "鈴木を欠席にする" })).toBeNull();
   });
