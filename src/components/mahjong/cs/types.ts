@@ -36,6 +36,8 @@ export interface PubCsMatch {
   myClaim?: "me" | "opponent" | null;
   /** 勝者を申告する種目（ビリヤード）だけ: 敗者が3位決定戦へ進む卓か */
   loserAdvances?: boolean;
+  /** 行き先が複数ある卓だけ（麻雀）: 着順（from〜to 位）ごとの行き先の卓名 */
+  advanceTo?: { from: number; to: number; label: string }[];
   pendingSeats: string[];
   /** 麻雀の卓と回（A卓・B卓の何回目か）。別ブランチで追加中なので、無いデータも受ける */
   place?: { table: "A" | "B"; turn: number } | null;

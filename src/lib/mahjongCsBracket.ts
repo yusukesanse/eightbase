@@ -88,6 +88,8 @@ export function validateBracket(rounds: MahjongCsRound[], entrantIds: string[], 
   // 敗者の矢印を使う種目（ビリヤード）だけ、3位決定戦のラウンドが決勝の前に挟まるので「前のどれかのラウンド」から置ける。
   // 敗者の札（通過人数の次の順位）は使わなくてもよいが、2回は使えない。3位決定戦の勝者は行き先が無くてよい。
   const loser = rules.loserArrow === true;
+  // 麻雀は着順ごとに行き先を分けられる（1・2位→決勝、3位→別の卓）ので、札は「前のどれかのラウンド」から置ける
+  const anyPrev = loser || rules.game === "mahjong";
   const used = new Map<string, number>();
   const checkUsed = (round: MahjongCsRound) => {
     for (const pm of round.matches) {
@@ -103,7 +105,7 @@ export function validateBracket(rounds: MahjongCsRound[], entrantIds: string[], 
   };
   for (let ri = 1; ri < rounds.length; ri++) {
     const prev = rounds[ri - 1];
-    const sources = new Map((loser ? rounds.slice(0, ri) : [prev])
+    const sources = new Map((anyPrev ? rounds.slice(0, ri) : [prev])
       .flatMap((r) => r.matches.map((m) => [m.matchId, { match: m, round: r }] as const)));
     for (const m of rounds[ri].matches) for (const s of m.seats ?? []) {
       if (!isTicketSeat(s)) continue;
@@ -122,9 +124,9 @@ export function validateBracket(rounds: MahjongCsRound[], entrantIds: string[], 
       const key = `${s.fromMatchId}#${s.place}`;
       used.set(key, (used.get(key) ?? 0) + 1);
     }
-    if (!loser) checkUsed(prev);
+    if (!anyPrev) checkUsed(prev);
   }
-  if (loser) for (const round of rounds.slice(0, -1)) checkUsed(round);
+  if (anyPrev) for (const round of rounds.slice(0, -1)) checkUsed(round);
   return errs;
 }
 

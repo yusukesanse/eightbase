@@ -228,6 +228,8 @@ function statusText(e: Entry, ops: MatchOps, rules: GameCsRules, schedule: CsSch
   if (ops.pendingSeats.length === 0 && reported > 0) return `${(rules.physicalTables ? WORDS.table : WORDS.match).playing} ${reported}/${total}`;
   if (e.match.matchId === nextId) return "次の試合";
   if (ops.final) return ops.advance;
+  // 行き先が着順で分かれる卓: 全文（1・2位→決勝卓／3位→準決勝B卓）は札の中に出す
+  if (ops.split) return "行き先は着順ごと";
   // 3位決定戦の先は無い（next は決勝のラウンドを指すので「→ 決勝へ」と出さない）
   if (ops.third) return "3位を決める";
   const dest = schedule.destOf(e.match.matchId, ops.winner ? "勝者" : undefined);
@@ -323,7 +325,8 @@ function Bracket({ entries, event, schedule, game, rules, opsOf, onOpen }: {
       {event.rounds.map((round, ri) => {
         const inRound = entries.filter((e) => e.round === round);
         const counts = inRound.map((e) => passCountOf(e.match, round, true));
-        const uniform = counts.length > 0 && counts.every((c) => c === counts[0]);
+        // 行き先が着順で分かれる卓がある段は、見出しにまとめず卓ごとに出す
+        const uniform = counts.length > 0 && counts.every((c) => c === counts[0]) && !inRound.some((e) => e.match.advanceTo?.length);
         return (
           <div key={ri} className="flex flex-col gap-3">
             {round.type !== "final" && (
@@ -371,6 +374,7 @@ function TableBracket({ entries, event, schedule, game, rules, tables, opsOf, on
   const goText = (e: Entry) => {
     const ops = opsOf(e);
     if (ops.final) return null;
+    if (ops.split) return ops.advance;
     const keys = new Set(e.match.players.filter((p) => p.playerKey && p.rank != null && p.rank <= ops.passCount).map((p) => p.playerKey));
     const later = ops.done ? entries.filter((x) => x.item.roundIndex > e.item.roundIndex && x.match.players.some((p) => p.playerKey && keys.has(p.playerKey))) : [];
     const nearest = later.filter((x) => x.item.roundIndex === later[0].item.roundIndex);
@@ -485,6 +489,7 @@ function MatchTile({ entry, ops, status, schedule, game, compact = false, onOpen
           <span className="shrink-0 text-[14px] font-bold" style={{ color: GOLD_ON_DARK }}>{status}</span>
         </span>
       )}
+      {ops.split && !final && <span className="block break-words px-3 pt-1.5 text-[14px] font-bold leading-snug" style={{ color: INK }}>{ops.advance}</span>}
       <span className={`grid gap-x-1 gap-y-0.5 px-1.5 pt-1.5 ${ops.done || compact ? "grid-cols-1" : "grid-cols-1 min-[360px]:grid-cols-2"}`}>
         {players.map((p, i) => {
           const advanced = ops.done && !p.absent && p.rank != null && p.rank <= ops.passCount;
@@ -885,7 +890,7 @@ function MatchScreen({ entry, ops, schedule, game, rules, busy, w, notices, acti
       {!mine && <div className={`flex flex-col empty:hidden ${final ? "rounded-[20px] bg-white px-4 pb-4 pt-1" : "-mt-3"}`}>{actions}</div>}
       <div className={`rounded-2xl px-4 py-3 ${final ? "bg-white" : "bg-white/80"}`}>
         <h3 className="text-[15px] font-bold" style={{ color: MUTED }}>進む先</h3>
-        <p className="text-[16px] font-bold" style={{ color: INK }}>{ops.advance}{dest && dest !== entry.next?.label ? `（${dest}）` : ""}</p>
+        <p className="text-[16px] font-bold" style={{ color: INK }}>{ops.advance}{!ops.split && dest && dest !== entry.next?.label ? `（${dest}）` : ""}</p>
         {loserDest && <p className="text-[16px] font-bold" style={{ color: INK }}>負けた人は{loserDest}へ</p>}
       </div>
     </section>

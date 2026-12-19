@@ -12,7 +12,7 @@ import { writeAuditLog, type AuditEventType } from "@/lib/auditLog";
 import { isIsoWithOffset, isManualCs, rebalanceEntries, closeEntriesIfDue, entrantsFromEntries } from "@/lib/mahjongCsEntry";
 import { auditLazyClose, ensureCsClosed } from "@/lib/mahjongCsServer";
 import { validateBracket, buildRunningRounds, validAdvance } from "@/lib/mahjongCsBracket";
-import { CANVAS_COORD_LIMIT, canvasToRounds, validHanchan, validPlace } from "@/lib/mahjongCsCanvas";
+import { CANVAS_COORD_LIMIT, MORE_TO_MAX, canvasToRounds, validHanchan, validPlace } from "@/lib/mahjongCsCanvas";
 import { fetchPriorityUserIds, leagueStanding, leagueStandingsMap, withLiveTiers, type LeagueStandingMap } from "@/lib/gameCsLeague";
 import { resolveProfile } from "@/lib/gameCs/entry";
 import type { GameCsRules } from "@/lib/gameCsRules";
@@ -168,6 +168,10 @@ function isBracketCanvas(value: unknown, rules: GameCsRules): value is MahjongCs
       || (table.loserTo != null && (!rules.loserArrow || typeof table.loserTo !== "string" || table.loserTo.length > 64))
       // 卓と順番（台の指定）はやめた。以前の画面の下書きに残っている値は形だけ確かめ、保存時に落とす（normalizeCanvas）
       || (table.place !== undefined && !validPlace(table.place, rules))
+      // 追加の矢印（着順ごとの行き先）は麻雀だけ・2本まで。行き先の卓があるか・合計人数・段の向きは確定時に canvasToRounds が確かめる
+      || (table.moreTo !== undefined && (rules.game !== "mahjong" || !Array.isArray(table.moreTo) || table.moreTo.length > MORE_TO_MAX
+        || !table.moreTo.every((a) => record(a) && typeof a.to === "string" && a.to.length >= 1 && a.to.length <= 64
+          && typeof a.count === "number" && Number.isInteger(a.count) && a.count >= 1 && a.count <= 2)))
       // 半荘の回数は麻雀だけ。未指定は1回
       || (table.hanchanCount !== undefined && (rules.game !== "mahjong" || !validHanchan(table.hanchanCount)))
       || !Array.isArray(table.playerIds) || table.playerIds.length > maxSeats
@@ -182,9 +186,10 @@ function isBracketCanvas(value: unknown, rules: GameCsRules): value is MahjongCs
 }
 
 function normalizeCanvas(canvas: MahjongCsCanvas): MahjongCsCanvas {
-  return { tables: canvas.tables.map(({ id, name, x, y, advanceCount, to, loserTo, playerIds, hanchanCount }) =>
+  return { tables: canvas.tables.map(({ id, name, x, y, advanceCount, to, loserTo, playerIds, hanchanCount, moreTo }) =>
     ({ id, ...(name !== undefined ? { name: name.trim() } : {}), x, y, advanceCount, to,
       ...(loserTo != null ? { loserTo } : {}), playerIds: [...playerIds],
+      ...(moreTo?.length ? { moreTo: moreTo.map((a) => ({ to: a.to, count: a.count })) } : {}),
       ...(hanchanCount !== undefined && hanchanCount > 1 ? { hanchanCount } : {}) })) };
 }
 

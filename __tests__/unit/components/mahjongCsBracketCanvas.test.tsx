@@ -609,3 +609,29 @@ describe("半荘の回数（台の指定はしない）", () => {
     expect(screen.queryByText(/回目|半荘/)).toBeNull();
   });
 });
+
+describe("着順ごとの行き先（追加の矢印）", () => {
+  const t = (id: string, to: string | null, x: number, extra: object = {}) => ({ id, x, y: 0, advanceCount: 1, to, playerIds: [], ...extra });
+  const three = (extra: object = {}): CanvasDraft => ({ seedUserIds: [], tables: [t("p", "f", 0, { advanceCount: 2, ...extra }), t("s", "f", 1), t("f", null, 0)] });
+
+  test("「＋行き先を追加」で次の着順の行き先が付き、卓と人数を選べる。消せる。行き先の卓には着順の札が出る", () => {
+    const { onChange, props, rerender } = setup(three());
+    expect(screen.getByText("1〜2位 → 決勝卓")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "＋行き先を追加" })[0]);
+    const next = onChange.mock.calls[0][0] as CanvasDraft;
+    expect(next.tables[0].moreTo).toEqual([{ to: "s", count: 1 }]);
+    rerender(<CsBracketCanvas {...props} draft={next} />);
+    expect(screen.getByText("3位 →")).toBeTruthy();
+    expect(screen.getByText(/^予選卓 3位$/)).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "予選卓の行き先2の人数" }), { target: { value: "2" } });
+    expect((onChange.mock.calls[1][0] as CanvasDraft).tables[0].moreTo).toEqual([{ to: "s", count: 2 }]);
+    fireEvent.click(screen.getByRole("button", { name: "予選卓の行き先2を消す" }));
+    expect((onChange.mock.calls[2][0] as CanvasDraft).tables[0]).not.toHaveProperty("moreTo");
+  });
+
+  test("麻雀以外（ポーカー）には出さない", () => {
+    const { props, rerender } = setup(three());
+    rerender(<CsBracketCanvas {...props} rules={POKER_CS_RULES} />);
+    expect(screen.queryByRole("button", { name: "＋行き先を追加" })).toBeNull();
+  });
+});
