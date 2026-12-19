@@ -28,6 +28,9 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
   const [editMatch, setEditMatch] = useState<MahjongCsMatch | null>(null);
   // 半荘の回数の変更は、選んだ瞬間に送らず確認をはさむ（押し間違い防止。申告が入っている卓は申告が消える）
   const [hanchanAsk, setHanchanAsk] = useState<{ matchId: string; label: string; count: number; reported: boolean } | null>(null);
+  // 半荘の回数の入力途中の値（卓ごと）。Enter か「変更」で確認を出すまで送らない
+  const [hanchanDraft, setHanchanDraft] = useState<Record<string, string>>({});
+  const clearHanchanDraft = (matchId: string) => setHanchanDraft(({ [matchId]: _dropped, ...rest }) => rest);
   const selected = events.find((event) => event.csEventId === selectedId) ?? null;
   const legacy = selected !== null && selected.capacity === undefined;
   // 勝った人を申告する種目（ビリヤード）。点数は出さず 勝ち／負け で出す
@@ -58,6 +61,7 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
   async function setHanchan(matchId: string, count: number, clear: boolean) {
     if (!selected) return;
     setHanchanAsk(null);
+    clearHanchanDraft(matchId);
     setBusy(true);
     setError(null);
     try {
@@ -387,21 +391,34 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                 )}
                               </div>
                             </div>
-                            {rules.game === "mahjong" && !legacy && (selected.status === "running" || hanchanCountOf(m) > 1) && (
-                              <label className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[#231714]/85">
-                                半荘の回数
-                                <select
-                                  aria-label={`${m.label}の半荘の回数`}
-                                  className="rounded-lg border border-[#231714]/20 bg-white px-2 py-1 text-sm text-[#231714] disabled:bg-gray-100"
-                                  value={hanchanCountOf(m)}
-                                  disabled={busy || selected.status !== "running" || m.status === "completed"}
-                                  onChange={(e) => setHanchanAsk({ matchId: m.matchId, label: m.label, count: Number(e.target.value), reported: hasResult(m) })}
-                                >
-                                  {Array.from({ length: HANCHAN_MAX }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}回</option>)}
-                                </select>
-                                {selected.status === "running" && m.status === "completed" && <span className="text-[#231714]/60">確定済みの試合は変えられません</span>}
-                              </label>
-                            )}
+                            {rules.game === "mahjong" && !legacy && (selected.status === "running" || hanchanCountOf(m) > 1) && (() => {
+                              const locked = busy || selected.status !== "running" || m.status === "completed";
+                              const text = hanchanDraft[m.matchId] ?? String(hanchanCountOf(m));
+                              // 1〜HANCHAN_MAX の整数で、今と違うときだけ変更できる（空・小数・1未満は送らない）
+                              const count = /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= HANCHAN_MAX && Number(text) !== hanchanCountOf(m) ? Number(text) : null;
+                              const ask = () => {
+                                if (!locked && count != null) setHanchanAsk({ matchId: m.matchId, label: m.label, count, reported: hasResult(m) });
+                              };
+                              return (
+                                <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[#231714]/85">
+                                  <label className="flex items-center gap-2">
+                                    半荘の回数
+                                    <input
+                                      type="number" inputMode="numeric" min={1} max={HANCHAN_MAX} step={1}
+                                      aria-label={`${m.label}の半荘の回数`}
+                                      className="w-16 rounded-lg border border-[#231714]/20 bg-white px-2 py-1 text-sm text-[#231714] disabled:bg-gray-100"
+                                      value={text}
+                                      disabled={locked}
+                                      onChange={(e) => setHanchanDraft((d) => ({ ...d, [m.matchId]: e.target.value }))}
+                                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); ask(); } }}
+                                    />
+                                    回
+                                  </label>
+                                  <button type="button" aria-label={`${m.label}の半荘の回数を変更`} disabled={locked || count == null} className={csButton} onClick={ask}>変更</button>
+                                  {selected.status === "running" && m.status === "completed" && <span className="text-[#231714]/60">確定済みの試合は変えられません</span>}
+                                </div>
+                              );
+                            })()}
                             {hanchanAsk?.matchId === m.matchId && (
                               <div className="mb-2 space-y-3 rounded-xl border border-orange-200 bg-orange-50 p-4">
                                 <p className="text-xs">
@@ -411,7 +428,7 @@ export default function GameCsAdminPage({ rules }: { rules: GameCsRules }) {
                                 </p>
                                 <div className="flex gap-2">
                                   <button disabled={busy} className={csButton} onClick={() => void setHanchan(hanchanAsk.matchId, hanchanAsk.count, hanchanAsk.reported)}>変える</button>
-                                  <button disabled={busy} className={csButton} onClick={() => setHanchanAsk(null)}>キャンセル</button>
+                                  <button disabled={busy} className={csButton} onClick={() => { clearHanchanDraft(hanchanAsk.matchId); setHanchanAsk(null); }}>キャンセル</button>
                                 </div>
                               </div>
                             )}

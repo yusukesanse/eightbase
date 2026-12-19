@@ -74,9 +74,13 @@ describe("管理者が試合ごとに半荘の回数を選ぶ（setHanchan）", 
     expect("hanchanCount" in match(db)).toBe(false);
   });
 
-  test("1〜4の整数以外は 400", async () => {
-    seed();
-    for (const count of [0, 5, 1.5, "2", null, undefined]) expect((await setHanchan("A", count)).status).toBe(400);
+  test("1〜99の整数以外は 400（5回以上も選べる）", async () => {
+    const db = seed();
+    for (const count of [0, -1, 100, 1.5, "2", null, undefined]) expect((await setHanchan("A", count)).status).toBe(400);
+    expect((await setHanchan("A", 8)).status).toBe(200);
+    expect((await setHanchan("F", 99)).status).toBe(200);
+    expect(match(db).hanchanCount).toBe(8);
+    expect(match(db, "F").hanchanCount).toBe(99);
   });
 
   test("申告が入った卓で回数を変えると、その卓の申告が消えて申告待ちに戻る（欠席の印は残す）。監査ログに消したことを残す", async () => {

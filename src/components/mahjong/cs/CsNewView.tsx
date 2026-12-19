@@ -715,7 +715,8 @@ function HanchanTable({ players, count, done }: { players: PubCsPlayer[]; count:
         <table className="mt-1 w-full text-[15px]" style={{ color: INK }}>
           <thead>
             <tr className="text-[13px]" style={{ color: MUTED }}>
-              <th className="py-1 text-left font-bold">名前</th>
+              {/* 回数が多いと表が画面より広くなり横に送る。名前の列がつぶれないよう最小幅を持たせる */}
+              <th className="min-w-[5.5em] py-1 text-left font-bold">名前</th>
               {Array.from({ length: count }, (_, k) => <th key={k} className="whitespace-nowrap px-0.5 py-1 text-right font-bold">第{k + 1}</th>)}
               <th className="whitespace-nowrap px-0.5 py-1 text-right font-bold">合計</th>
               <th className="whitespace-nowrap py-1 pl-0.5 text-right font-bold">連対</th>
