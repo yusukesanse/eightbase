@@ -12,7 +12,7 @@ import { writeAuditLog, type AuditEventType } from "@/lib/auditLog";
 import { isIsoWithOffset, isManualCs, rebalanceEntries, closeEntriesIfDue, entrantsFromEntries } from "@/lib/mahjongCsEntry";
 import { auditLazyClose, ensureCsClosed } from "@/lib/mahjongCsServer";
 import { validateBracket, buildRunningRounds, validAdvance } from "@/lib/mahjongCsBracket";
-import { CANVAS_COORD_LIMIT, canvasToRounds, validPlace } from "@/lib/mahjongCsCanvas";
+import { CANVAS_COORD_LIMIT, canvasToRounds, validHanchan, validPlace } from "@/lib/mahjongCsCanvas";
 import { fetchPriorityUserIds, leagueStanding, leagueStandingsMap, withLiveTiers, type LeagueStandingMap } from "@/lib/gameCsLeague";
 import { resolveProfile } from "@/lib/gameCs/entry";
 import type { GameCsRules } from "@/lib/gameCsRules";
@@ -166,8 +166,10 @@ function isBracketCanvas(value: unknown, rules: GameCsRules): value is MahjongCs
       || (table.to !== null && (typeof table.to !== "string" || table.to.length > 64))
       // 敗者の矢印はルール表で許した種目（ビリヤード）だけ。null・未指定は「矢印なし」
       || (table.loserTo != null && (!rules.loserArrow || typeof table.loserTo !== "string" || table.loserTo.length > 64))
-      // 卓と順番は実物の卓がある種目（麻雀）だけ。未指定は「自動」
+      // 卓と順番（台の指定）はやめた。以前の画面の下書きに残っている値は形だけ確かめ、保存時に落とす（normalizeCanvas）
       || (table.place !== undefined && !validPlace(table.place, rules))
+      // 半荘の回数は麻雀だけ。未指定は1回
+      || (table.hanchanCount !== undefined && (rules.game !== "mahjong" || !validHanchan(table.hanchanCount)))
       || !Array.isArray(table.playerIds) || table.playerIds.length > maxSeats
       || !table.playerIds.every((id): id is string => typeof id === "string")) return false;
     tableIds.add(table.id);
@@ -180,10 +182,10 @@ function isBracketCanvas(value: unknown, rules: GameCsRules): value is MahjongCs
 }
 
 function normalizeCanvas(canvas: MahjongCsCanvas): MahjongCsCanvas {
-  return { tables: canvas.tables.map(({ id, name, x, y, advanceCount, to, loserTo, playerIds, place }) =>
+  return { tables: canvas.tables.map(({ id, name, x, y, advanceCount, to, loserTo, playerIds, hanchanCount }) =>
     ({ id, ...(name !== undefined ? { name: name.trim() } : {}), x, y, advanceCount, to,
       ...(loserTo != null ? { loserTo } : {}), playerIds: [...playerIds],
-      ...(place ? { place: { table: place.table, turn: place.turn } } : {}) })) };
+      ...(hanchanCount !== undefined && hanchanCount > 1 ? { hanchanCount } : {}) })) };
 }
 
 const DEMO_SELF = { lineUserId: "dev-member-01", displayName: "demoユーザー" };

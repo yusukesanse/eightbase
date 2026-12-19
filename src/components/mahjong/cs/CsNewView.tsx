@@ -197,7 +197,8 @@ export function CsNewView(props: CsNewViewProps) {
           <YourCard entries={entries} mine={mine} ops={mine ? opsOf(mine) : undefined} rules={rules} finished={props.finished} w={w}
             hasPlace={props.myPlace != null} actions={mine ? actions(mine, opsOf(mine), false, true) : null} onOpen={openMatch} />
           {tab !== "bracket" ? <Players entries={entries} playful={playful} winner={winnerGame} w={w} onOpen={openMatch} />
-            : rules.physicalTables
+            // 台の指定が無い大会（どの卓にも place が無い）は、A卓・B卓の2列に分けず一覧で出す
+            : rules.physicalTables && schedule.items.some((i) => i.place)
               ? <TableBracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} tables={rules.physicalTables} opsOf={opsOf} onOpen={openMatch} />
               : <Bracket entries={entries} event={event} schedule={schedule} game={game} rules={rules} opsOf={opsOf} onOpen={openMatch} />}
         </>
@@ -269,6 +270,8 @@ function YourCard({ entries, mine, ops, rules, finished, hasPlace, actions, w, o
     : ops.disputed ? "2人の申告が違います"
     : reported > 0 ? `いま${w.playing}です`
     // 実物の卓がある種目は、どの卓の何回目かを伝える（A卓・B卓は同時に進むので「前に何試合」とは数えない）
+    // 台の指定が無い大会: どの台で打つかは当日に主催者が指示する（卓は並行で進むので「前に何試合」とも数えない）
+    : rules.physicalTables && !item.place ? "どの台で対局するかは、会場の案内に従ってください"
     : item.place?.guessed ? "どの卓で何回目かは、会場で確認してください"
     : item.place ? (item.place.of > 1 ? `${item.place.table}卓の${item.place.turn}回目に対局します` : `${item.place.table}卓で対局します`)
     : before === 0 ? (item.no === 1 ? "最初の試合です" : "次の試合です") : `前に${before}試合あります`;
@@ -288,7 +291,7 @@ function YourCard({ entries, mine, ops, rules, finished, hasPlace, actions, w, o
       <div className="flex items-center gap-3">
         <span className="flex h-14 min-w-[64px] shrink-0 items-center justify-center rounded-[14px] px-2 text-[20px] font-bold"
           style={item.final ? { background: FINAL_BG, color: GOLD_ON_DARK, border: `3px solid ${FINAL_GOLD}` } : { background: GAME_COLOR[rules.game], color: "#fff" }}>
-          {item.final ? "決勝" : item.place ? (item.place.guessed ? "卓" : `${item.place.table}卓`) : `第${item.no}`}
+          {item.final ? "決勝" : item.place ? (item.place.guessed ? "卓" : `${item.place.table}卓`) : rules.physicalTables ? "卓" : `第${item.no}`}
         </span>
         <div className="min-w-0 flex-1">
           {kicker && <p className={`font-bold leading-tight ${waitingFinal ? "text-[10px]" : "text-[12px]"}`} style={waitingFinal ? { ...unbounded, color: PLAY_INK } : { color: PLAY_INK }}>{kicker}</p>}
@@ -311,7 +314,8 @@ function Bracket({ entries, event, schedule, game, rules, opsOf, onOpen }: {
   entries: Entry[]; event: PubCsEvent; schedule: CsSchedule; game: CsGame; rules: GameCsRules;
   opsOf: (e: Entry) => MatchOps; onOpen: (id: string) => void;
 }) {
-  const nextId = nextMatchId(entries, rules);
+  // 実物の卓がある種目（麻雀）は卓が並行で進むので「次の試合」を決めない
+  const nextId = rules.physicalTables ? undefined : nextMatchId(entries, rules);
   const playful = isPlayful(game);
   return (
     <div className="relative flex flex-col gap-3">
@@ -463,7 +467,7 @@ function MatchTile({ entry, ops, status, schedule, game, compact = false, onOpen
           <Laurel size={60}><Trophy size={26} /></Laurel>
           <span className="min-w-0 flex-1">
             <span className="block break-words text-[28px] font-black leading-tight" style={{ ...serif, color: "#F0C75E" }}>{bigTitle(item)}</span>
-            <span className="block text-[15px]" style={{ color: "#E9E4D8" }}>{item.place ? "" : `第${item.no}試合・`}{hanchan && `${hanchan}・`}{ops.done ? "確定" : status}</span>
+            <span className="block text-[15px]" style={{ color: "#E9E4D8" }}>{item.place || game === "mahjong" ? "" : `第${item.no}試合・`}{hanchan && `${hanchan}・`}{ops.done ? "確定" : status}</span>
           </span>
         </span>
       ) : compact ? (

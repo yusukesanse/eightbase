@@ -384,9 +384,9 @@ export interface MahjongCsMatch {
   status: MahjongCsMatchStatus;
   seats?: MahjongCsSeat[];
   advanceCount?: number;   // 未設定ならラウンドの値を使う
-  /** 確定時に計算した卓と順番。麻雀だけ（これが入る前に確定したCSには無い） */
+  /** 台の指定があった頃に確定したCSにだけ入っている卓と順番。今の確定では書かない */
   place?: MahjongCsPlace;
-  /** この試合の半荘の回数（1〜4）。未設定＝1回。麻雀の新方式だけ。管理者が進行中に卓ごとに選ぶ */
+  /** この試合の半荘の回数（1〜99）。未設定＝1回。麻雀の新方式だけ。編成の卓カードで決め、進行中も管理者が卓ごとに変えられる */
   hanchanCount?: number;
   /** 勝者の申告（申告者の lineUserId → 勝ったと申告した人）。ビリヤードだけ */
   claims?: Record<string, string>;
@@ -427,7 +427,8 @@ export interface MahjongCsCanvasTable {
   to: string | null;     // 矢印の先の卓 id。null = 矢印なし
   loserTo?: string | null; // 敗者の矢印の先（3位決定戦）。ビリヤードだけ。他種目は書かない
   playerIds: string[];   // 直接置いた人（シード含む）。順序 = 席順
-  place?: MahjongCsPlace; // 手で直した卓と順番だけを書く。無ければ自動（左から A1→B1→A2→B2…）。麻雀だけ
+  place?: MahjongCsPlace; // 台の指定はやめた（以前の下書きにだけ残る。保存時に落とす）
+  hanchanCount?: number;  // 半荘の回数（2〜99）。未指定＝1回。麻雀だけ。確定時に match.hanchanCount へ入る
 }
 export interface MahjongCsCanvas { tables: MahjongCsCanvasTable[] }
 

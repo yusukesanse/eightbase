@@ -5,10 +5,11 @@ import type { ReactNode, PointerEvent as ReactPointerEvent } from "react";
 import {
   addTable, nextTablePosition, tableLabels, connect, disconnect, incomingCount, moveTable, openSeats,
   removeTable, removePlayer, setTableAdvance, renameTable, classifyWheel, connectLoser, disconnectLoser,
-  setTablePlace, tablePlaces, roundSizes, validPlace, MAX_TURN,
+  setTableHanchan,
 } from "@/lib/mahjongCsCanvas";
 import type { CanvasDraft } from "@/lib/mahjongCsCanvas";
-import type { MahjongCsEntrant, MahjongCsPlace } from "@/types/mahjong";
+import type { MahjongCsEntrant } from "@/types/mahjong";
+import { HANCHAN_MAX } from "@/lib/gameCs/mahjongHanchan";
 import { MAHJONG_CS_RULES, maxAdvanceFor, type GameCsRules } from "@/lib/gameCsRules";
 
 type Point = { x: number; y: number };
@@ -38,7 +39,6 @@ const SEAT_LIST_H = 208;
 const seatListHeight = (maxSeats: number) => (maxSeats > 6 ? maxSeats * 48 - 4 : SEAT_LIST_H);
 /** 卓カードの高さ。席の一覧を伸ばしたぶんだけ伸ばす（6席までは 420px のまま）。 */
 export const cardHeight = (maxSeats: number) => CARD_H + seatListHeight(maxSeats) - SEAT_LIST_H;
-const placeText = (place: MahjongCsPlace) => `${place.table}卓・${place.turn}回目`;
 const clampZoom = (z: number) => Math.min(1.6, Math.max(0.2, z));
 const translate = (p: Point) => `translate(${p.x}px, ${p.y}px)`;
 function curve(from: Point, to: Point): string {
@@ -77,9 +77,8 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
   const names = useMemo(() => tableLabels(draft.tables, r), [draft.tables, r]);
   const automaticNames = useMemo(() => tableLabels(draft.tables.map(table => ({ ...table, name: undefined })), r), [draft.tables, r]);
   const name = (id: string) => names.get(id) ?? "卓";
-  // どの卓で何回目か（実物の卓がある種目＝麻雀だけ。他種目は空で、欄も出さない）
-  const places = useMemo(() => tablePlaces(draft.tables, r), [draft.tables, r]);
-  const sizes = useMemo(() => (r.physicalTables ? roundSizes(draft.tables, r) : new Map<string, number>()), [draft.tables, r]);
+  // 半荘の回数の欄は麻雀だけ（どの台を使うかは当日に主催者が指示するので、台の欄は無い）
+  const hanchanRow = r.game === "mahjong";
   // 通過人数の上限は「その卓に入る人数」（置いた人数＋矢印で入る人数）から。確定できる最少人数（minSeats）を下限にするので、
   // 人を置く前でも上限が0にならず、麻雀（4人卓・上限3）は人数に関係なく今までどおり3。
   const advanceLimit = (table: CanvasDraft["tables"][number]) =>
@@ -415,7 +414,7 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
               className="absolute top-0 left-3/4 z-10 h-4 w-4 -translate-x-1/2 cursor-crosshair rounded-full border-2 border-dashed border-white bg-slate-500 ring-1 ring-slate-600"
               onPointerDown={(event) => start(event, "connectLoser", table.id)} />}
             <h3 aria-label={editable && editing !== table.id ? `${name(table.id)}を移動` : undefined}
-              className={`rounded-t-xl bg-emerald-50 px-3 ${r.physicalTables ? "pt-3 pb-1" : "py-3"} text-sm font-bold ${editing !== table.id ? "select-none" : ""} ${editable ? "cursor-grab" : ""}`}
+              className={`rounded-t-xl bg-emerald-50 px-3 ${hanchanRow ? "pt-3 pb-1" : "py-3"} text-sm font-bold ${editing !== table.id ? "select-none" : ""} ${editable ? "cursor-grab" : ""}`}
               onPointerDown={editable && editing !== table.id ? (event) => start(event, "card", table.id) : undefined}
               onDoubleClick={() => {
                 if (!editable || editing === table.id) return;
@@ -436,31 +435,28 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
                   }
                 }} /> : name(table.id)}
             </h3>
-            {r.physicalTables && (() => {
+            {hanchanRow && (
               // カードの高さ（420px）は変えない。見出しの下を 8px・本体の上を 4px 詰めて、この行（欄 24px＋下 4px＝28px）を足している
-              const auto = places.get(table.id);
-              const manual = validPlace(table.place, r) ? table.place : null;
-              // 選べるのはその段の卓数まで（段が決まらない間は図全体の卓数まで）。保存済みの値が範囲の外なら、その値だけ足す
-              const turns = Math.min(MAX_TURN, sizes.get(table.id) ?? draft.tables.length);
-              return <div className="bg-emerald-50 px-3 pb-1 text-xs" onClick={event => event.stopPropagation()}>
-                {editable ? <select aria-label={`${name(table.id)}の卓と順番`}
-                  className="h-6 w-full cursor-pointer rounded border border-[color:var(--eb-line)] bg-white px-1"
-                  value={manual ? `${manual.table}${manual.turn}` : ""}
+              <label className="flex items-center gap-1 bg-emerald-50 px-3 pb-1 text-xs" onClick={event => event.stopPropagation()}>
+                <span>半荘</span>
+                {editable ? <input key={table.hanchanCount ?? 1} type="number" inputMode="numeric" min={1} max={HANCHAN_MAX} step={1}
+                  aria-label={`${name(table.id)}の半荘の回数`}
+                  className="h-6 w-14 rounded border border-[color:var(--eb-line)] bg-white px-1"
+                  defaultValue={table.hanchanCount ?? 1}
                   onPointerDown={event => event.stopPropagation()}
                   onDoubleClick={event => event.stopPropagation()}
-                  onChange={event => {
-                    const value = event.currentTarget.value;
-                    onChange(setTablePlace(draft, table.id,
-                      value ? { table: value[0] as MahjongCsPlace["table"], turn: Number(value.slice(1)) } : null, r));
-                  }}>
-                  <option value="">{manual ? "自動に戻す" : auto ? `自動（${placeText(auto)}）` : "自動"}</option>
-                  {Array.from({ length: turns }, (_, index) => r.physicalTables!.map(physical =>
-                    <option key={`${physical}${index + 1}`} value={`${physical}${index + 1}`}>{placeText({ table: physical, turn: index + 1 })}</option>))}
-                  {manual && manual.turn > turns && <option value={`${manual.table}${manual.turn}`}>{placeText(manual)}</option>}
-                </select> : <span className="text-slate-600">{auto ? placeText(auto) : "　"}</span>}
-              </div>;
-            })()}
-            <div className={`space-y-3 text-xs ${r.physicalTables ? "px-3 pb-3 pt-2" : "p-3"}`}>
+                  onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                  onBlur={event => {
+                    // 1〜HANCHAN_MAX の整数だけ受け付ける。それ以外は元の値に戻す
+                    const text = event.currentTarget.value;
+                    const count = /^\d+$/.test(text) ? Number(text) : NaN;
+                    if (count >= 1 && count <= HANCHAN_MAX) { if (count !== (table.hanchanCount ?? 1)) onChange(setTableHanchan(draft, table.id, count)); }
+                    else event.currentTarget.value = String(table.hanchanCount ?? 1);
+                  }} /> : <span className="font-bold">{table.hanchanCount ?? 1}</span>}
+                <span>回</span>
+              </label>
+            )}
+            <div className={`space-y-3 text-xs ${hanchanRow ? "px-3 pb-3 pt-2" : "p-3"}`}>
               <div className="flex items-center justify-between gap-1">
                 <span>{table.to === null ? `表彰 ${table.advanceCount}名` : `勝ち抜け ${table.advanceCount}名`}</span>
                 {editable && <div className="flex gap-1">
