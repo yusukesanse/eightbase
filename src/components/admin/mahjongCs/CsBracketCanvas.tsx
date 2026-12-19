@@ -501,6 +501,13 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
                   const taken = new Set([table.id, table.to, ...more.map(a => a.to)]);
                   const free = draft.tables.filter(t => !taken.has(t.id));
                   if (!editable && more.length === 0) return null;
+                  // 上流の卓（この卓へ矢印が届く卓）は行き先に選ぶと輪になるので、候補の後ろへ回す
+                  const reaches = (from: string, seen = new Set<string>()): boolean => from === table.id || (!seen.has(from) && (seen.add(from),
+                    arrowsOf(draft.tables.find(t => t.id === from) ?? table).some(a => a.to !== from && reaches(a.to, seen))));
+                  free.sort((a, b) => Number(reaches(a.id)) - Number(reaches(b.id)));
+                  // 追加の行き先が無い間は、追加のボタンだけを出す（席の一覧をできるだけ隠さない）
+                  if (more.length === 0) return free.length > 0 && totalAdvance(table) < 3 ? <button type="button"
+                    className="h-6 w-full rounded border border-dashed bg-white" onClick={event => { event.stopPropagation(); onChange(setMoreTo(draft, table.id, [{ to: free[0].id, count: 1 }])); }}>＋行き先を追加</button> : null;
                   return <div className="space-y-1 rounded border border-emerald-200 bg-emerald-50/60 p-1" onClick={event => event.stopPropagation()}>
                     <p>{rank(arrows[0])} → {name(table.to)}</p>
                     {more.map((a, index) => <div key={index} className="flex items-center gap-1">

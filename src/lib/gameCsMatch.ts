@@ -12,8 +12,9 @@ import { hanchanMismatch, hanchanRentai, sumOf } from "@/lib/gameCs/mahjongHanch
 
 type P = MahjongCsMatchPlayer;
 
-export function cutsFor(isFinal: boolean, advanceCount: number): number[] {
-  return isFinal ? [1, 2, 3] : [advanceCount];
+/** 同点を解消する境目。splits＝行き先が複数ある卓の着順の切れ目（match.advanceCuts。1・2位→決勝、3位→別の卓 なら [2]） */
+export function cutsFor(isFinal: boolean, advanceCount: number, splits: number[] = []): number[] {
+  return isFinal ? [1, 2, 3] : [...splits, advanceCount];
 }
 
 export interface ScoreMatchResult {

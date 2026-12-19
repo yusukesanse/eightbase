@@ -192,7 +192,7 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
             const ev = evaluateScoreMatch(
               // 管理者の入力を正とし、省略した tiebreakPoints は前回の申告を残さず消す
               marked.map((p) => (p.absent ? p : { ...p, points: byId.get(p.lineUserId)!.points, tiebreakPoints: byId.get(p.lineUserId)!.tiebreakPoints })),
-              cutsFor(ri === rounds.length - 1, match.advanceCount ?? round.advanceCount));
+              cutsFor(ri === rounds.length - 1, match.advanceCount ?? round.advanceCount, match.advanceCuts));
             if (ev.status !== "completed") {
               return { status: 400 as const, error: `通過の境目が同点です。${rules.tiebreakLabel}の結果も入力してください` };
             }

@@ -123,7 +123,7 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
         const meIn = m.players.find((p) => p.lineUserId === userId);
         const tbPlayers = meIn?.absent && meIn.points != null ? m.players.map((p) => (p === meIn ? present(p) : p)) : m.players;
         const tb = m.status === "tiebreak"
-          ? evaluateCsMatch(rules.game, tbPlayers, cutsFor(r.type === "final", m.advanceCount ?? r.advanceCount)) : null;
+          ? evaluateCsMatch(rules.game, tbPlayers, cutsFor(r.type === "final", m.advanceCount ?? r.advanceCount, m.advanceCuts)) : null;
         const sameGroup = tb ? sameTieGroup(tb) : null;
         // 確定済みの卓の「来ていた」申請。見えるのは申請した本人と、承認できる人（欠席でなかった同卓者）だけ
         // 承認できる人は、申請の値を入れた結果で外れる人（いなければ欠席でなかった同卓者）。申告ルートと同じ判定（redoApprovers）

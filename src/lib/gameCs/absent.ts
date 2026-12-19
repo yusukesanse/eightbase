@@ -75,7 +75,7 @@ export function redoApprovers(ctx: RedoContext, match: MahjongCsMatch, request: 
   const anyone = others.filter((p) => !p.absent).map((p) => p.lineUserId);
   const none = { error: "承認できる同卓の人がいません。管理者に連絡してください" };
   if (ctx.rules.report === "winner") return anyone.length > 0 ? { ids: anyone, all: false } : none;
-  const after = evaluateCsMatch(ctx.rules.game, withRedoValue(match.players, request), cutsFor(ctx.isFinal, ctx.advance));
+  const after = evaluateCsMatch(ctx.rules.game, withRedoValue(match.players, request), cutsFor(ctx.isFinal, ctx.advance, ctx.splits));
   // 申請を入れたあとに、その人が落ちうる一番下の順位（同点の組にいれば組の最後）
   const worst = (id: string) => {
     const rank = after.players.find((p) => p.lineUserId === id)?.rank ?? Infinity;

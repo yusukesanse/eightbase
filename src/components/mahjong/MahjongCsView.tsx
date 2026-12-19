@@ -7,7 +7,7 @@ import { isDevLoginEnabled } from "@/lib/env";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { Button, GlassCard, StatusPill } from "@/components/ui/eb";
 import { CS_RULES, type CsGame, type GameCsRules } from "@/lib/gameCsRules";
-import { advanceText, byRank, isDone, matchOps, nextRoundOf, passCountOf, podiumPlayers, podiumSlots } from "@/components/mahjong/cs/matchOps";
+import { advanceText, splitAdvanceText, byRank, isDone, matchOps, nextRoundOf, passCountOf, podiumPlayers, podiumSlots } from "@/components/mahjong/cs/matchOps";
 import { AbsentConfirmSheet, CsWordsContext, DARTS_PICK_LABEL, GREEN_TINT, MEDAL, MatchActions, PlayerRow, absentRowAction, fmtPoints, toMatchWords } from "@/components/mahjong/cs/MatchParts";
 import { DARTS_GAME_FIELDS } from "@/lib/gameCs/dartsGames";
 import { CsNewView } from "@/components/mahjong/cs/CsNewView";
@@ -201,7 +201,7 @@ export function MahjongCsView({ game = "mahjong" }: { game?: CsGame } = {}) {
     // 欠席で確定した卓も、本人がやり直せる間は「あなたの卓」に出す
     .find(({ m }) => (!isDone(m) || m.canRedo) && m.players.some((p) => p.isMe));
   const passCounts = round ? round.matches.map((m) => passCountOf(m, round, manual)) : [];
-  const uniformPass = passCounts.every((c) => c === passCounts[0]);
+  const uniformPass = passCounts.every((c) => c === passCounts[0]) && !round?.matches.some((m) => m.advanceTo?.length);
   // 新しい画面にするのは、対象の種目（CS_NEW_VIEW_GAMES）の新方式で、トーナメント表が公開されているときだけ。それ以外は今の画面のまま
   const newView = manual && rounds.length > 0 && CS_NEW_VIEW_GAMES.includes(game);
   const named = (m: PubCsMatch): PubCsMatch => (newView ? { ...m, label: schedule.byId.get(m.matchId)?.title ?? m.label } : m);
@@ -807,7 +807,9 @@ function CsInputSheet({
 }) {
   const submitLabel = request ? "申請する" : "申告する";
   const advancement = manual
-    ? round?.type === "final" ? "決勝です。1位が優勝です。" : `上位${match.advanceCount ?? round?.advanceCount ?? 1}名が次へ進出。`
+    ? round?.type === "final" ? "決勝です。1位が優勝です。"
+      // 行き先が着順で分かれる卓は、合計人数で「上位3名が次へ」と言わない
+      : match.advanceTo?.length ? `${splitAdvanceText(match.advanceTo)}。` : `上位${match.advanceCount ?? round?.advanceCount ?? 1}名が次へ進出。`
     : null;
   const n = match.players.length;
   const me = match.players.find((p) => p.isMe);

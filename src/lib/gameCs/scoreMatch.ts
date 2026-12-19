@@ -84,14 +84,14 @@ export async function handleScoreMatchReport(req: NextRequest, rules: GameCsRule
       if ((expectedStatus === "reporting" || expectedStatus === "tiebreak" || expectedStatus === "completed") && match.status !== expectedStatus) {
         return { status: 409 as const, error: "卓の状態が変わりました。画面を更新してください" };
       }
-      const cuts = cutsFor(ri === rounds.length - 1, match.advanceCount ?? round.advanceCount);
+      const cuts = cutsFor(ri === rounds.length - 1, match.advanceCount ?? round.advanceCount, match.advanceCuts);
 
       // 3ゲームで入れる卓か（points だけの人がいる卓は旧形式のまま）
       const gamesTable = darts && !isLegacyDartsMatch(match.players);
 
       if (redoAction) {
         const redo = applyRedo(event, rounds, match, userId, redoAction, body?.points !== undefined ? { points } : {}, body?.requestedAt, now,
-          { rules, isFinal: ri === rounds.length - 1, advance: match.advanceCount ?? round.advanceCount });
+          { rules, isFinal: ri === rounds.length - 1, advance: match.advanceCount ?? round.advanceCount, splits: match.advanceCuts });
         if (redo.status !== 200) return redo;
         redoRequest = redo.request;
         if (!redo.approved) {

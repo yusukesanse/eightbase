@@ -616,11 +616,11 @@ describe("着順ごとの行き先（追加の矢印）", () => {
 
   test("「＋行き先を追加」で次の着順の行き先が付き、卓と人数を選べる。消せる。行き先の卓には着順の札が出る", () => {
     const { onChange, props, rerender } = setup(three());
-    expect(screen.getByText("1〜2位 → 決勝卓")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "＋行き先を追加" })[0]);
     const next = onChange.mock.calls[0][0] as CanvasDraft;
     expect(next.tables[0].moreTo).toEqual([{ to: "s", count: 1 }]);
     rerender(<CsBracketCanvas {...props} draft={next} />);
+    expect(screen.getByText("1〜2位 → 決勝卓")).toBeTruthy();
     expect(screen.getByText("3位 →")).toBeTruthy();
     expect(screen.getByText(/^予選卓 3位$/)).toBeTruthy();
     fireEvent.change(screen.getByRole("combobox", { name: "予選卓の行き先2の人数" }), { target: { value: "2" } });

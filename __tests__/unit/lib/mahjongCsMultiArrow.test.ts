@@ -2,6 +2,7 @@
 import { arrowsOf, canvasToRounds, connect, disconnect, incomingCount, removeTable, setMoreTo, type CanvasDraft } from "@/lib/mahjongCsCanvas";
 import { applyCompletedMatch, buildRunningRounds, validateBracket } from "@/lib/mahjongCsBracket";
 import { splitAdvanceText } from "@/components/mahjong/cs/matchOps";
+import { cutsFor, evaluateScoreMatch } from "@/lib/gameCsMatch";
 import { toPublicCs } from "@/lib/gameCs/publicCs";
 import { MAHJONG_CS_RULES, POKER_CS_RULES } from "@/lib/gameCsRules";
 import type { MahjongCsCanvasTable, MahjongCsEvent } from "@/types";
@@ -79,4 +80,14 @@ test("setMoreTo: 不正な行き先（自分・1本目と同じ・重複・無�
   expect(more(connect(d, "p0", "s"))).toBeUndefined();
   expect(more(disconnect(d, "p0"))).toBeUndefined();
   expect(JSON.stringify(d)).toBe(before);
+});
+
+test("同点の境目: 矢印の切れ目（2位と3位）も境目にする。決勝は今までどおり", () => {
+  expect(cutsFor(false, 3, [2])).toEqual([2, 3]);
+  expect(cutsFor(false, 2)).toEqual([2]);
+  expect(cutsFor(true, 3, [2])).toEqual([1, 2, 3]);
+  const players = [40000, 20000, 20000, 20000].map((points, i) => ({ lineUserId: ids[i], displayName: ids[i], points, rank: null }));
+  // 上位3名が同じ卓へ進むだけなら 2位と3位の同点は決めなくてよいが、行き先が分かれるなら決める
+  expect(evaluateScoreMatch(players.slice(0, 3).concat({ ...players[3], points: 10000 }), cutsFor(false, 3)).status).toBe("completed");
+  expect(evaluateScoreMatch(players.slice(0, 3).concat({ ...players[3], points: 10000 }), cutsFor(false, 3, [2])).status).toBe("tiebreak");
 });

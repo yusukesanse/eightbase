@@ -412,7 +412,8 @@ export function setTierSeeds(d: CanvasDraft, entrants: MahjongCsEntrant[], tier:
 export function fillEmptySeats(d: CanvasDraft, entrantIds: string[], maxSeats = MAHJONG_CS_RULES.maxSeats): CanvasDraft {
   const next = clone(d);
   const waiting = [...new Set(unplacedIds(next, entrantIds).filter((id) => !next.seedUserIds.includes(id)))];
-  const targets = next.tables.filter((t) => !next.tables.some((source) => source.to === t.id || source.loserTo === t.id))
+  // 矢印が1本も入らない卓（最初の段）へ詰める。追加の矢印が入る卓も除く
+  const targets = next.tables.filter((t) => !next.tables.some((source) => source.loserTo === t.id || arrowsOf(source).some((a) => a.to === t.id)))
     .sort((a, b) => b.y - a.y || leftOrder(a, b));
   for (const t of targets) t.playerIds.push(...waiting.splice(0, Math.max(0, openSeats(next.tables, t.id, maxSeats))));
   return next;
