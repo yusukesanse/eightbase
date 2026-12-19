@@ -6,7 +6,8 @@
  */
 import { MAHJONG_TABLE_TOTAL } from "@/types";
 
-export const HANCHAN_MAX = 4;
+/** 回数の上限。運用上の上限は無い（ユーザー決定）。99 は打ち間違い（999 など）を止めるための安全弁。 */
+export const HANCHAN_MAX = 99;
 export const hanchanCountOf = (m: { hanchanCount?: number }) => m.hanchanCount ?? 1;
 export const sumOf = (points: number[]) => points.reduce((s, v) => s + v, 0);
 

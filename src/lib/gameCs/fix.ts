@@ -30,7 +30,7 @@ type Ctx = { params: Promise<{ csEventId: string }> };
  *      … 指定試合の結果を管理者が上書き確定。新方式は後続ラウンドを保持して札の席を再充填
  *        （次の卓が申告済みなら409）。旧方式は以降のラウンドを破棄して整合を取り直す。
  *  { action: "setHanchan", matchId, count, clear? }（麻雀の新方式・進行中だけ。申告が入っている卓は clear: true が要る＝画面で「申告が消えます」を確かめた）
- *      … その試合の半荘の回数（1〜4）を決める。席がまだ埋まっていない卓でも変えられる。
+ *      … その試合の半荘の回数（1〜99。HANCHAN_MAX）を決める。席がまだ埋まっていない卓でも変えられる。
  *        申告が入っている卓で変えると、その卓の申告（持ち点・半荘ごとの持ち点・選んだ着順・着順）を消して申告待ちに戻す（欠席の印は残す）。
  *        確定済みの卓と、次の卓に結果が入っている卓は 409。「編成に戻す」と回数は消える（1回に戻る）。
  *        半荘が複数の試合の editMatch は、各人の「持ち点の合計」と着順を入れる（合計は 100,000 × 回数。半荘ごとの値は消える）。
@@ -80,7 +80,7 @@ export async function handleAdminCsFix(req: NextRequest, { params }: Ctx, rules:
       const count: unknown = body?.count;
       if (rules.game !== "mahjong") return NextResponse.json({ error: "半荘の回数は麻雀のCSだけ設定できます" }, { status: 409 });
       if (typeof matchId !== "string" || typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > HANCHAN_MAX) {
-        return NextResponse.json({ error: `半荘の回数は1〜${HANCHAN_MAX}回で選んでください` }, { status: 400 });
+        return NextResponse.json({ error: `半荘の回数は1〜${HANCHAN_MAX}回で入れてください` }, { status: 400 });
       }
       const out = await db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
