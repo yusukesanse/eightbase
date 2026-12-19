@@ -215,6 +215,8 @@ function completedTable(advanceCount: number, type = "preliminary") {
   round.advanceCount = advanceCount;
   round.matches[0].label = type === "final" ? "決勝A卓" : "予選A卓";
   round.matches[0].status = "completed";
+  // 台の指定つきで確定した大会（A卓・B卓の2列で出る）
+  Object.assign(round.matches[0], { place: { table: "A", turn: 1 } });
   round.matches[0].players.forEach((player, index) => {
     player.rank = index + 1;
     player.points = [42000, 30000, 18000, 10000][index];
@@ -341,7 +343,7 @@ test("finished status alone does not show provisional ranks on the podium", asyn
 test("multi-round headings show 各卓 only when a round has several tables", async () => {
   completedTable(1);
   const round = event.rounds[0];
-  round.matches.push({ ...round.matches[0], matchId: "B", label: "予選B卓",
+  round.matches.push({ ...round.matches[0], matchId: "B", label: "予選B卓", ...{ place: { table: "B", turn: 1 } },
     players: round.matches[0].players.map(p => ({ ...p, displayName: `B${p.displayName}`, isMe: false })) });
   // 今の画面（旧方式）: 見出しは「2卓・各卓…」
   event.capacity = null;
@@ -605,7 +607,7 @@ test("通過人数が混在すると見出しから外して各卓に表示す�
   completedTable(2);
   const round = event.rounds[0];
   round.matches[0].advanceCount = 3;
-  round.matches.push({ ...round.matches[0], matchId: "B", label: "予選B卓", advanceCount: undefined,
+  round.matches.push({ ...round.matches[0], matchId: "B", label: "予選B卓", ...{ place: { table: "B", turn: 1 } }, advanceCount: undefined,
     players: round.matches[0].players.map(p => ({ ...p, displayName: `B${p.displayName}` })) });
   render(<MahjongCsView />);
   await screen.findByRole("tablist");

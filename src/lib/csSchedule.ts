@@ -34,13 +34,20 @@ const SEAT = /^(.*)\s+(\d+位|勝者|敗者)$/;
  * 全ラウンドの卓を順に通し番号にする。ボード・卓・台が1つの種目（ダーツ・ポーカー・ビリヤード）は自動の卓名を「第n試合」に読み替える。
  * ビリヤードの3位決定戦は卓名が「3位決定戦」（自動名の形ではない）なので、そのままの名前で出る。
  * tables（実物の卓。麻雀の A卓・B卓）を渡した種目は「卓」と呼ぶので読み替えず、どの卓の何回目か（place）を付ける。
- * place の無い確定ずみのCSは、段ごとに並び順で A1,B1,A2,B2… とみなす（表示だけ。元データは変えない）。
+ * どの卓にも place が無い大会（台の指定をやめたあとの確定）は place を付けない。
+ * place のある卓が1つでもある大会で欠けた卓は、段ごとに並び順で A1,B1,A2,B2… とみなす（表示だけ。元データは変えない）。
  */
 export function buildCsSchedule(rounds: ScheduleRound[], tables?: readonly Table[]) {
   const items: CsScheduleItem[] = [];
+  // 台の指定をやめたあとに確定した大会は、どの卓にも place が無い。そのときは台を推測せず、卓名のまま並び順で出す
+  const placed = rounds.some((round) => round.matches.some((match) => match.place));
   rounds.forEach((round, roundIndex) => {
     // 自動の卓名は「段名＋卓」（1卓だけの段）か「段名＋英字＋卓」（mahjongCsCanvas の canvasToRounds）
     const auto = new RegExp(`^${escapeRe(round.label)}[A-Z]*卓$`);
+    if (tables?.length && !placed) {
+      for (const match of round.matches) items.push({ matchId: match.matchId, no: items.length + 1, final: round.type === "final", auto: auto.test(match.label), roundIndex, title: match.label });
+      return;
+    }
     if (tables?.length) {
       const places = round.matches.map((match, i) => match.place ?? { table: tables[i % tables.length], turn: Math.floor(i / tables.length) + 1 });
       const of = Math.max(1, ...places.map((place) => place.turn));

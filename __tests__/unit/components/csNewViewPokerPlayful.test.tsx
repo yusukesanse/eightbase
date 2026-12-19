@@ -180,8 +180,10 @@ describe.each(PLAYFUL)("大会の画面（%s）", (game) => {
 describe("麻雀の A卓・B卓の並び", () => {
   // 予選4卓（A卓・B卓で2回ずつ）→ 準決勝2卓 → 決勝卓。自分は1回目のA卓
   const four = (name: string) => [p(name), p(`${name}2`), p(`${name}3`), p(`${name}4`)];
+  // 台の指定つきで確定した大会（A卓・B卓の2列で出る）
+  const at = (table: "A" | "B", turn: number) => ({ table, turn });
   const rounds = (a1: unknown) => [
-    { type: "prelim", label: "予選", advanceCount: 2, matches: [a1, match("b1", "予選B卓", four("高橋")), match("a2", "予選C卓", four("小林")), match("b2", "予選D卓", four("松本"))] },
+    { type: "prelim", label: "予選", advanceCount: 2, matches: [{ ...(a1 as object), place: at("A", 1) }, match("b1", "予選B卓", four("高橋"), { place: at("B", 1) }), match("a2", "予選C卓", four("小林"), { place: at("A", 2) }), match("b2", "予選D卓", four("松本"), { place: at("B", 2) })] },
     { type: "prelim", label: "準決勝", advanceCount: 2, matches: [match("sa", "準決勝A卓", [], { pendingSeats: ["予選A卓 1位", "予選A卓 2位", "予選B卓 1位", "予選B卓 2位"] }),
       match("sb", "準決勝B卓", [], { pendingSeats: ["予選C卓 1位", "予選C卓 2位", "予選D卓 1位", "予選D卓 2位"] })] },
     { type: "final", label: "決勝", advanceCount: 3, matches: [match("f", "決勝卓", [], { advanceCount: 3, pendingSeats: ["準決勝A卓 1位", "準決勝A卓 2位", "準決勝B卓 1位", "準決勝B卓 2位"] })] },

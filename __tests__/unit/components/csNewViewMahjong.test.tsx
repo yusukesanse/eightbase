@@ -117,26 +117,27 @@ describe("大会の画面", () => {
     expectTableWords();
   });
 
-  test("place の無い確定ずみのCSは、段ごとに並び順で A1,B1,A2,B2 とみなして並べる。卓名は変えない", async () => {
-    const q = (id: string, letter: string, names: string[]) => match(id, `準々決勝${letter}卓`, names.map((n) => p(n)));
+  test("台の指定が無い大会（どの卓にも place が無い）は、A卓・B卓の2列に分けず一覧で出す。台を言い切らない", async () => {
+    const q = (id: string, letter: string, names: string[]) => match(id, `予選${letter}卓`, names.map((n) => p(n)));
     mockGet(event([
-      { type: "prelim", label: "準々決勝", advanceCount: 2, matches: [q("q1", "A", ["自分", "田中", "鈴木", "佐藤"]), q("q2", "B", ["高橋", "伊藤", "渡辺", "中村"]),
+      { type: "prelim", label: "予選", advanceCount: 2, matches: [q("q1", "A", ["自分", "田中", "鈴木", "佐藤"]), q("q2", "B", ["高橋", "伊藤", "渡辺", "中村"]),
         // 公開データは place が無いとき null を返す
-        { ...q("q3", "C", ["小林", "加藤", "吉田", "山本"]), place: null }, q("q4", "D", ["松本", "井上", "木村", "清水"])] },
-      { type: "prelim", label: "準決勝", advanceCount: 2, matches: [match("s1", "準決勝A卓", [], { pendingSeats: seats("準々決勝A卓", "準々決勝B卓") }),
-        match("s2", "準決勝B卓", [], { pendingSeats: seats("準々決勝C卓", "準々決勝D卓") })] },
+        { ...q("q3", "C", ["小林", "加藤", "吉田", "山本"]), place: null }, { ...q("q4", "D", ["松本", "井上", "木村", "清水"]), hanchanCount: 2 }] },
+      { type: "prelim", label: "準決勝", advanceCount: 2, matches: [match("s1", "準決勝A卓", [], { pendingSeats: seats("予選A卓", "予選B卓") }),
+        match("s2", "準決勝B卓", [], { pendingSeats: seats("予選C卓", "予選D卓") })] },
       { type: "final", label: "決勝", advanceCount: 1, matches: [match("f", "決勝卓", [], { pendingSeats: seats("準決勝A卓", "準決勝B卓") })] },
     ]));
     render(<MahjongCsView />);
-    expect(within(await yours()).getByText("あなたは準々決勝A卓")).toBeInTheDocument();
-    // 推測した卓を本人に言い切らない（違う卓に座らせない）
-    expect(within(await yours()).getByText("どの卓で何回目かは、会場で確認してください")).toBeInTheDocument();
-    expect(within(await yours()).queryByText(/回目に対局します/)).toBeNull();
+    expect(within(await yours()).getByText("あなたは予選A卓")).toBeInTheDocument();
+    expect(within(await yours()).getByText("どの台で対局するかは、会場の案内に従ってください")).toBeInTheDocument();
+    expect(within(await yours()).queryByText(/対局します|前に.*試合|次の試合|最初の試合/)).toBeNull();
     expect(within(await yours()).queryByText("A卓")).toBeNull();
-    expect(tiles()).toEqual(["準々決勝A卓", "準々決勝B卓", "準々決勝C卓", "準々決勝D卓", "準決勝A卓", "準決勝B卓", "決勝卓"]);
-    expect(["A", "B", "C", "D"].map((l) => columnOf(new RegExp(`^準々決勝${l}卓（`)))).toEqual(["A", "B", "A", "B"]);
-    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["準々決勝 1回目（目安）最初に対局", "準々決勝 2回目（目安）1回目のあと", "準決勝準々決勝のあと"]);
-    expect(within(tile(/^準決勝B卓（/)).getByText("準々決勝C卓の1位")).toBeInTheDocument();
+    expect(tiles()).toEqual(["予選A卓", "予選B卓", "予選C卓", "予選D卓", "準決勝A卓", "準決勝B卓", "決勝卓"]);
+    // 2列の見出し（A卓・B卓）も、列の指定も、何回目かも出ない
+    expect(document.querySelector("[data-cs-table]")).toBeNull();
+    expect(screen.queryByText(/^[AB]卓$/)).toBeNull();
+    expect(screen.queryByText(/回目|目安|次の試合|第\d+試合/)).toBeNull();
+    expect(within(tile(/^準決勝B卓（/)).getByText("予選C卓の1位")).toBeInTheDocument();
     expectTableWords();
   });
 

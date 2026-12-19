@@ -123,14 +123,23 @@ test("麻雀: 卓名は「第n試合」に読み替えない（決勝卓もそ�
   expect(s.items.at(-1)!.final).toBe(true);
 });
 
-test("麻雀: place の無い（null も含む）確定ずみのCSは、段ごとに並び順で A1,B1,A2,B2 とみなす。卓名は変えない。端数の卓は A だけ", () => {
+test("麻雀: place がどの卓にも無い大会（台の指定をやめたあとの確定）は、place を付けない。卓名はそのままで、卓名の順（データの並び順）に通し番号", () => {
+  const s = buildCsSchedule([
+    { type: "prelim", label: "予選", matches: [mp("a", "予選A卓", null), mp("b", "予選B卓"), mp("c", "予選C卓", null), mp("d", "予選D卓")] },
+    { type: "final", label: "決勝", matches: [mp("f", "決勝卓")] },
+  ], AB);
+  expect(s.items.map((i) => [i.no, i.title, i.place, i.final])).toEqual([
+    [1, "予選A卓", undefined, false], [2, "予選B卓", undefined, false], [3, "予選C卓", undefined, false], [4, "予選D卓", undefined, false], [5, "決勝卓", undefined, true],
+  ]);
+});
+
+test("麻雀: place のある卓が1つでもある大会で、place の欠けた卓は今までどおり並び順で A1,B1,A2,B2 とみなす（目安）", () => {
   const s = buildCsSchedule([
     { type: "prelim", label: "準々決勝", matches: [mp("a", "準々決勝A卓", null), mp("b", "準々決勝B卓"), mp("c", "準々決勝C卓", null)] },
-    { type: "final", label: "決勝", matches: [mp("f", "ファイナル")] },
+    { type: "final", label: "決勝", matches: [mp("f", "ファイナル", { table: "A", turn: 1 })] },
   ], AB);
   expect(s.items.map((i) => [i.title, i.place])).toEqual([
     ["準々決勝A卓", { table: "A", turn: 1, of: 2, guessed: true }], ["準々決勝B卓", { table: "B", turn: 1, of: 2, guessed: true }], ["準々決勝C卓", { table: "A", turn: 2, of: 2, guessed: true }],
-    // 1回で終わる段は推測の余地が無いので言い切る
     ["ファイナル", { table: "A", turn: 1, of: 1 }],
   ]);
 });
@@ -150,15 +159,15 @@ test("ダーツ・ポーカーの順番には place を付けない", () => {
   expect(buildCsSchedule(semiFinal).items.every((i) => i.place === undefined)).toBe(true);
 });
 
-// 管理画面の確定（canvasToRounds）が出す本物の卓名・place・札で確かめる
-test("麻雀: 16人の本物の編成（予選4卓 → 準決勝2卓 → 決勝）は A1,B1,A2,B2 / A1,B1 / A1 で、名前・札・行き先がすべて卓名のまま", () => {
+// 管理画面の確定（canvasToRounds）が出す本物の卓名・札で確かめる
+test("麻雀: 16人の本物の編成（予選4卓 → 準決勝2卓 → 決勝）は place が付かず、名前・札・行き先がすべて卓名のまま", () => {
   const t = (id: string, x: number, to: string | null) => ({ id, x, y: 0, advanceCount: 2, to, playerIds: to && id.startsWith("q") ? [1, 2, 3, 4].map((n) => `${id}-${n}`) : [] });
   const { rounds, errors } = canvasToRounds([t("q1", 0, "s1"), t("q2", 1, "s1"), t("q3", 2, "s2"), t("q4", 3, "s2"), t("s1", 0, "f"), t("s2", 1, "f"), t("f", 0, null)], MAHJONG_CS_RULES);
   expect(errors).toEqual([]);
   const s = buildCsSchedule(rounds.map((r) => ({ ...r, matches: r.matches.map((match) => ({ ...match,
     pendingSeats: (match.seats ?? []).flatMap((seat) => (seat?.kind === "ticket" ? [ticketLabel(rounds, seat.fromMatchId, seat.place)] : [])) })) })), AB);
-  expect(s.items.map((i) => `${i.title}=${i.place!.table}${i.place!.turn}`)).toEqual(
-    ["予選A卓1=A1", "予選B卓1=B1", "予選A卓2=A2", "予選B卓2=B2", "準決勝A卓=A1", "準決勝B卓=B1", "決勝卓=A1"]);
+  expect(s.items.map((i) => i.title)).toEqual(["予選A卓", "予選B卓", "予選C卓", "予選D卓", "準決勝A卓", "準決勝B卓", "決勝卓"]);
+  expect(s.items.every((i) => i.place === undefined)).toBe(true);
   expect(["q1", "q2", "q3", "q4", "s1", "s2"].map((id) => s.destOf(id))).toEqual(["準決勝A卓", "準決勝A卓", "準決勝B卓", "準決勝B卓", "決勝卓", "決勝卓"]);
-  expect(s.seatText(ticketLabel(rounds, "q3", 2))).toBe("予選A卓2の2位");
+  expect(s.seatText(ticketLabel(rounds, "q3", 2))).toBe("予選C卓の2位");
 });

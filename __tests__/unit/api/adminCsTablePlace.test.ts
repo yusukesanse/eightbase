@@ -1,4 +1,4 @@
-/** 麻雀CS: 編成の「A卓・B卓のどちらで何回目か」（place）の保存・検証・引き継ぎ */
+/** 麻雀CS: 台の指定（place）はやめた（来ても保存しない）。代わりに卓ごとの半荘の回数（hanchanCount）を保存・検証・引き継ぐ */
 jest.mock("@/lib/firebaseAdmin", () => ({ getDb: jest.fn() }));
 jest.mock("@/lib/adminAuth", () => ({ checkAdminAuth: jest.fn().mockResolvedValue("admin@example.com") }));
 jest.mock("@/lib/mahjong", () => ({ getActiveSeason: jest.fn(), computeStandings: jest.fn().mockResolvedValue([]) }));
@@ -45,12 +45,44 @@ const save = (c: unknown, action = "saveBracket") => PATCH(body({ action, seedUs
 const stored = (db: ReturnType<typeof makeCsDb>, collection = "mahjongCsEvents") => db._get(collection, "cs1") as unknown as MahjongCsEvent;
 const B2 = { table: "B", turn: 2 };
 
-test("下書き: place を保存する。無い卓にはフィールドごと書かない（余分なキーも落とす）", async () => {
+test("下書き: 以前の画面が付けた place が来ても弾かないが、保存はしない（台の指定はやめた）", async () => {
   const db = seed();
   expect((await save(canvas({ place: { ...B2, extra: 1 } }))).status).toBe(200);
+  for (const t of stored(db).bracket!.canvas!.tables) expect(t).not.toHaveProperty("place");
+});
+
+test("下書き: 半荘の回数（2〜99）を保存する。1回・未指定の卓にはフィールドごと書かない", async () => {
+  const db = seed();
+  expect((await save(canvas({ hanchanCount: 3 }, { hanchanCount: 1 }))).status).toBe(200);
   const tables = stored(db).bracket!.canvas!.tables;
-  expect(tables[0].place).toEqual(B2);
-  expect(tables[1]).not.toHaveProperty("place");
+  expect(tables[0].hanchanCount).toBe(3);
+  expect(tables[1]).not.toHaveProperty("hanchanCount");
+  expect(tables[2]).not.toHaveProperty("hanchanCount");
+  expect((await save(canvas({ hanchanCount: 99 }))).status).toBe(200);
+});
+
+test.each([0, -1, 1.5, 100, "2", null])("下書き: 半荘の回数 %p は 400 で保存しない", async (hanchanCount) => {
+  const db = seed();
+  expect((await save(canvas({ hanchanCount }))).status).toBe(400);
+  expect(stored(db)).not.toHaveProperty("bracket");
+});
+
+test("麻雀以外（ポーカー）に半荘の回数が来たら 400", async () => {
+  const db = seed("pokerCsEvents");
+  const res = await POKER_PATCH(body({ action: "saveBracket", seedUserIds: [], canvas: canvas({ hanchanCount: 2 }) }), ctx());
+  expect(res.status).toBe(400);
+  expect(stored(db, "pokerCsEvents")).not.toHaveProperty("bracket");
+});
+
+test("確定: 卓に持たせた半荘の回数が対局に入り、編成に戻しても canvas に残る。締切後に参加者を外しても残る", async () => {
+  const db = seed();
+  expect((await save(canvas({ hanchanCount: 2 }), "confirmBracket")).status).toBe(200);
+  expect(stored(db).rounds.map((r) => r.matches.map((m) => m.hanchanCount))).toEqual([[2, undefined], [undefined]]);
+  expect(toPublicCs(stored(db), "a", MAHJONG_CS_RULES).rounds[0].matches[0].hanchanCount).toBe(2);
+  expect((await FIX(body({ action: "resetBracket" }), ctx())).status).toBe(200);
+  expect(stored(db).bracket!.canvas!.tables[0].hanchanCount).toBe(2);
+  expect((await PATCH(body({ action: "removeEntry", lineUserId: "a" }), ctx())).status).toBe(200);
+  expect(stored(db).bracket!.canvas!.tables[0]).toMatchObject({ hanchanCount: 2, playerIds: ["b", "c", "d"] });
 });
 
 test.each([
@@ -69,38 +101,16 @@ test("麻雀以外（ポーカー）に place が来たら 400", async () => {
   expect(stored(db, "pokerCsEvents")).not.toHaveProperty("bracket");
 });
 
-test("同じ枠の重複は下書きなら保存でき、確定は 400 で止まる", async () => {
+test("同じ枠（以前の place）が重なっていても確定できる。対局に place は入らず、卓名は段＋左からの英字", async () => {
   const db = seed();
   const dup = canvas({ place: { table: "A", turn: 1 } }, { place: { table: "A", turn: 1 } });
-  expect((await save(dup)).status).toBe(200);
-  const res = await save(dup, "confirmBracket");
-  expect(res.status).toBe(400);
-  expect((await res.json()).errors).toContain("準決勝: A卓1回目が重なっています");
-  expect(stored(db).status).toBe("closed");
-});
-
-test("確定: 対局に place が入る。編成に戻しても canvas の手直しは残る", async () => {
-  const db = seed();
-  expect((await save(canvas({ place: B2 }), "confirmBracket")).status).toBe(200);
+  expect((await save(dup, "confirmBracket")).status).toBe(200);
   const running = stored(db);
   expect(running.status).toBe("running");
-  expect(running.rounds.map((r) => r.matches.map((m) => [m.label, m.place]))).toEqual([
-    [["準決勝B卓2", B2], ["準決勝A卓1", { table: "A", turn: 1 }]], [["決勝卓", { table: "A", turn: 1 }]],
-  ]);
+  expect(running.rounds.map((r) => r.matches.map((m) => m.label))).toEqual([["準決勝A卓", "準決勝B卓"], ["決勝卓"]]);
+  for (const m of running.rounds.flatMap((r) => r.matches)) expect(m).not.toHaveProperty("place");
   expect((await FIX(body({ action: "resetBracket" }), ctx())).status).toBe(200);
-  const back = stored(db);
-  expect(back.status).toBe("closed");
-  expect(back.bracket!.canvas!.tables[0].place).toEqual(B2);
-  expect(back.bracket!.canvas!.tables[1]).not.toHaveProperty("place");
-});
-
-test("締切後に参加者を外しても canvas の place は残る", async () => {
-  const db = seed();
-  await save(canvas({ place: B2 }));
-  expect((await PATCH(body({ action: "removeEntry", lineUserId: "a" }), ctx())).status).toBe(200);
-  const tables = stored(db).bracket!.canvas!.tables;
-  expect(tables[0]).toMatchObject({ place: B2, playerIds: ["b", "c", "d"] });
-  expect(tables[1]).not.toHaveProperty("place");
+  for (const t of stored(db).bracket!.canvas!.tables) expect(t).not.toHaveProperty("place");
 });
 
 test("ポーカーの確定: 命名は今までどおりで、対局に place を持たない", async () => {
@@ -114,18 +124,14 @@ test("ポーカーの確定: 命名は今までどおりで、対局に place �
   for (const m of dto.rounds.flatMap((r) => r.matches)) expect(m).not.toHaveProperty("place");
 });
 
-test("利用者向けデータ: 麻雀は対局ごとに place を返し、place の無い進行中CSは null", async () => {
+test("利用者向けデータ: 新しく確定した麻雀の対局は place が null。place つきで確定済みの大会はそのまま返す", async () => {
   const db = seed();
   await save(canvas({ place: B2 }), "confirmBracket");
   const dto = toPublicCs(stored(db), "a", MAHJONG_CS_RULES);
-  expect(dto.rounds.map((r) => r.matches.map((m) => m.place))).toEqual([[B2, { table: "A", turn: 1 }], [{ table: "A", turn: 1 }]]);
-  // 確定済みの古いデータ（place 無し・名前は旧命名）
-  const old: MahjongCsRound[] = stored(db).rounds.map((r) => ({ ...r, matches: r.matches.map((m, i) => {
-    const copy = { ...m, label: r.matches.length > 1 ? `準決勝${"AB"[i]}卓` : m.label };
-    delete copy.place;
-    return copy;
-  }) }));
-  const oldDto = toPublicCs({ ...stored(db), rounds: old }, "a", MAHJONG_CS_RULES);
-  expect(oldDto.rounds.map((r) => r.matches.map((m) => [m.label, m.place]))).toEqual([
+  expect(dto.rounds.map((r) => r.matches.map((m) => [m.label, m.place]))).toEqual([
     [["準決勝A卓", null], ["準決勝B卓", null]], [["決勝卓", null]]]);
+  // 台の指定があった頃に確定した大会（place あり）
+  const old: MahjongCsRound[] = stored(db).rounds.map((r) => ({ ...r, matches: r.matches.map((m, i) => ({ ...m, place: { table: "AB"[i] as "A" | "B", turn: 1 } })) }));
+  const oldDto = toPublicCs({ ...stored(db), rounds: old }, "a", MAHJONG_CS_RULES);
+  expect(oldDto.rounds.map((r) => r.matches.map((m) => m.place))).toEqual([[{ table: "A", turn: 1 }, { table: "B", turn: 1 }], [{ table: "A", turn: 1 }]]);
 });
