@@ -23,6 +23,11 @@ export function advanceText(count: number, next: PubCsRound | undefined, final: 
   return count > 1 ? `上位${count}名が${next.label}へ` : `1位が${next.label}へ`;
 }
 
+/** 行き先が複数ある卓: 「1・2位→決勝卓／3位→準決勝B卓」。合計人数で「上位3名が…へ」とは言わない。 */
+export function splitAdvanceText(advanceTo: NonNullable<PubCsMatch["advanceTo"]>) {
+  return advanceTo.map((a) => `${Array.from({ length: a.to - a.from + 1 }, (_, i) => a.from + i).join("・")}位→${a.label}`).join("／");
+}
+
 export interface MatchOpsInput {
   match: PubCsMatch;
   round: PubCsRound;
@@ -72,7 +77,9 @@ export function matchOps({ match, round, next, manual, rules, running, own, hide
     pickRank: rules.game === "mahjong",
     disputed: match.status === "disputed",
     third, final, passCount,
-    advance: advanceText(passCount, next, final, winner, third),
+    advance: match.advanceTo?.length ? splitAdvanceText(match.advanceTo) : advanceText(passCount, next, final, winner, third),
+    /** 行き先が着順で分かれる卓か（advance がそのまま行き先の全文） */
+    split: !!match.advanceTo?.length,
     /** 同卓の人の行に出す欠席の操作。mark＝欠席にする（確認をはさむ）・clear＝取り消す。自分の行と操作できない人は null */
     absentAction(p: PubCsPlayer): "mark" | "clear" | null {
       if (!canAbsent || p.isMe) return null;

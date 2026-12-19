@@ -61,7 +61,8 @@ export function withRedoValue(players: MahjongCsMatch["players"], request: RedoR
 }
 
 /** どの卓の申請か（種目・決勝か・通過人数）。承認できる人を決めるのに使う。 */
-export interface RedoContext { rules: GameCsRules; isFinal: boolean; advance: number }
+/** splits＝行き先が複数ある卓の着順の切れ目（match.advanceCuts。麻雀だけ） */
+export interface RedoContext { rules: GameCsRules; isFinal: boolean; advance: number; splits?: number[] }
 
 /**
  * 申請を承認できる人（ユーザー決定）。申請の値を入れた結果を先に計算し（純関数・読み取りなし）、
@@ -84,7 +85,7 @@ export function redoApprovers(ctx: RedoContext, match: MahjongCsMatch, request: 
   };
   const affected = others.filter((p) => p.rank != null
     // 欠席の人（欠席のまま通過している人・決勝で表彰に載らない人）は、外れる人に数えない
-    && !p.absent && (ctx.isFinal ? p.rank <= 3 && worst(p.lineUserId) > p.rank : p.rank <= ctx.advance && worst(p.lineUserId) > ctx.advance));
+    && !p.absent && (ctx.isFinal ? p.rank <= 3 && worst(p.lineUserId) > p.rank : [...(ctx.splits ?? []), ctx.advance].some((cut) => p.rank! <= cut && worst(p.lineUserId) > cut)));
   if (affected.length > 0) return { ids: affected.map((p) => p.lineUserId), all: true };
   return anyone.length > 0 ? { ids: anyone, all: false } : none;
 }

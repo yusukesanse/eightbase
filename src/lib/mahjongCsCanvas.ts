@@ -15,9 +15,30 @@ const leftOrder = (a: MahjongCsCanvasTable, b: MahjongCsCanvasTable): number =>
   a.x - b.x || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 
+/** 追加の矢印は2本まで（1本目と合わせて3本） */
+export const MORE_TO_MAX = 2;
+
+/**
+ * 卓から出る矢印と、それぞれが受け持つ着順（from〜to 位）。1本目は to・advanceCount、続けて moreTo。
+ * 着順は上から続けて受け持つ（1本目が2名なら1・2位、次の1本は3位）。矢印の無い卓（決勝）は空。
+ */
+export function arrowsOf(t: MahjongCsCanvasTable): { to: string; count: number; from: number }[] {
+  if (t.to === null) return [];
+  let from = 1;
+  return [{ to: t.to, count: t.advanceCount }, ...(t.moreTo ?? [])].map((a) => {
+    const arrow = { to: a.to, count: a.count, from };
+    from += a.count;
+    return arrow;
+  });
+}
+
+/** 卓から勝ち抜ける合計人数（決勝は表彰人数） */
+export const totalAdvance = (t: MahjongCsCanvasTable): number =>
+  t.advanceCount + (t.to === null ? 0 : (t.moreTo ?? []).reduce((sum, a) => sum + a.count, 0));
+
 /** その卓に矢印で入ってくる人数（勝者の矢印は通過人数ぶん、敗者の矢印は1人ぶん） */
 export function incomingCount(tables: MahjongCsCanvasTable[], id: string): number {
-  return tables.filter((t) => t.to === id).reduce((sum, t) => sum + (validAdvance(t.advanceCount) ? t.advanceCount : 0), 0)
+  return tables.filter((t) => validAdvance(t.advanceCount)).flatMap(arrowsOf).filter((a) => a.to === id).reduce((sum, a) => sum + a.count, 0)
     + tables.filter((t) => t.loserTo === id).length;
 }
 
@@ -70,38 +91,58 @@ export function canvasToRounds(tables: MahjongCsCanvasTable[], rules: GameCsRule
     else if (byId.get(t.to)?.to !== null) errors.push(`卓(${t.id}): 敗者の矢印は準決勝（勝者が決勝へ進む卓）からだけ引けます`);
     else if (!thirds.has(t.loserTo)) errors.push(`卓(${t.id}): 敗者の矢印は3位決定戦（矢印が出ていない卓）へ引いてください`);
   }
-  let cycle = false;
+  // 追加の矢印（着順ごとに行き先を分ける）。麻雀だけ
   for (const t of tables) {
-    const seen = new Set<string>();
-    let current: MahjongCsCanvasTable | undefined = t;
-    while (current) {
-      if (seen.has(current.id)) { cycle = true; break; }
-      seen.add(current.id);
-      current = current.to === null ? undefined : byId.get(current.to);
-    }
+    const more = t.moreTo ?? [];
+    if (more.length === 0) continue;
+    const who = `卓(${t.name ?? t.id})`;
+    if (rules.game !== "mahjong") errors.push(`${who}: 追加の行き先は使えません`);
+    else if (t.to === null) errors.push(`${who}: 矢印が出ていない卓に追加の行き先は付けられません`);
+    else if (more.length > MORE_TO_MAX) errors.push(`${who}: 行き先は3つまでです`);
+    else if (more.some((a) => a.to === t.id || !byId.has(a.to))) errors.push(`${who}: 追加の行き先の卓がありません`);
+    else if (new Set([t.to, ...more.map((a) => a.to)]).size !== more.length + 1) errors.push(`${who}: 同じ卓へ2本の矢印は引けません`);
+    else if (more.some((a) => !Number.isInteger(a.count) || a.count < 1)) errors.push(`${who}: 行き先ごとの人数は1名以上にしてください`);
   }
-  if (cycle) errors.push("矢印が輪になっています");
+  // 輪の検出は追加の矢印も含めてたどる（0=未訪問, 1=たどっている途中, 2=済み）
+  const state = new Map<string, number>();
+  const loops = (t: MahjongCsCanvasTable): boolean => {
+    if (state.get(t.id) === 1) return true;
+    if (state.get(t.id) === 2) return false;
+    state.set(t.id, 1);
+    const hit = arrowsOf(t).some((a) => byId.has(a.to) && loops(byId.get(a.to)!));
+    state.set(t.id, 2);
+    return hit;
+  };
+  if (tables.map(loops).some(Boolean)) errors.push("矢印が輪になっています");
   const finals = tables.filter((t) => t.to === null && !thirds.has(t.id)).length;
   if (finals !== 1) errors.push(`決勝（矢印が出ていない卓）は1つにしてください（今 ${finals} 卓）`);
   if (thirds.size > 1) errors.push(`3位決定戦は1つにしてください（今 ${thirds.size} 卓）`);
   if (errors.length > 0) return { rounds: [], errors };
 
   // グラフが正常なときだけ決勝までの距離で段を決める
+  // 段＝決勝までのいちばん長い道のり（追加の矢印も数える）。こうすると、どの矢印も必ず後ろの段の卓へ入る
+  // （例: 1・2位→決勝、3位→準決勝B卓 の卓は、準決勝B卓より前の段になる）
+  const depths = new Map<string, number>();
+  const depthOf = (t: MahjongCsCanvasTable): number => {
+    if (!depths.has(t.id)) depths.set(t.id, Math.max(0, ...arrowsOf(t).map((a) => 1 + depthOf(byId.get(a.to)!))));
+    return depths.get(t.id)!;
+  };
   const levels = new Map<number, MahjongCsCanvasTable[]>();
   for (const t of tables) {
     if (thirds.has(t.id)) continue;
-    let depth = 0;
-    let current = t;
-    while (current.to !== null) { current = byId.get(current.to)!; depth++; }
-    levels.set(depth, [...(levels.get(depth) ?? []), t]);
+    levels.set(depthOf(t), [...(levels.get(depthOf(t)) ?? []), t]);
   }
   const maxDepth = Math.max(...levels.keys());
   const toMatch = (t: MahjongCsCanvasTable, matchLabel: string) => {
     const seats: MahjongCsSeat[] = [];
-    for (const source of tables.filter((s) => s.to === t.id).sort(leftOrder)) {
+    // 札は着順ごと。行き先が複数ある卓は、矢印が受け持つ着順の札だけがこの卓へ入る
+    for (const source of [...tables].sort(leftOrder)) {
       if (!validAdvance(source.advanceCount)) continue;
-      for (let place = 1; place <= source.advanceCount; place++) {
-        seats.push({ kind: "ticket", fromMatchId: source.id, place });
+      for (const arrow of arrowsOf(source)) {
+        if (arrow.to !== t.id) continue;
+        for (let place = arrow.from; place < arrow.from + arrow.count; place++) {
+          seats.push({ kind: "ticket", fromMatchId: source.id, place });
+        }
       }
     }
     // 敗者の矢印: 2人卓の2位（＝敗者）の札。勝ち上がりの処理は札のままで増やさない
@@ -111,8 +152,12 @@ export function canvasToRounds(tables: MahjongCsCanvasTable[], rules: GameCsRule
     seats.push(...t.playerIds.map((lineUserId) => ({ kind: "player" as const, lineUserId })));
     if (seats.length > rules.maxSeats) errors.push(`${matchLabel}: 席が足りません（${seats.length}名入ります）`);
     while (seats.length < rules.minSeats) seats.push(null);
-    if (!validAdvance(t.advanceCount)) errors.push(`${matchLabel}: 勝ち抜け人数は1〜3名にしてください`);
-    return { matchId: t.id, label: matchLabel, players: [], status: "reporting" as const, seats, advanceCount: t.advanceCount,
+    // 行き先が複数ある卓は、合計人数が勝ち抜け人数（1〜3名）
+    const advanceCount = totalAdvance(t);
+    if (!validAdvance(t.advanceCount) || !validAdvance(advanceCount)) errors.push(`${matchLabel}: 勝ち抜け人数は${t.to !== null && t.moreTo?.length ? "行き先の合計で" : ""}1〜3名にしてください`);
+    const cuts = arrowsOf(t).slice(1).map((a) => a.from - 1);
+    return { matchId: t.id, label: matchLabel, players: [], status: "reporting" as const, seats, advanceCount,
+      ...(cuts.length > 0 ? { advanceCuts: cuts } : {}),
       // 半荘の回数は麻雀だけ。1回（未指定）は書かない
       ...(rules.game === "mahjong" && validHanchan(t.hanchanCount) && t.hanchanCount > 1 ? { hanchanCount: t.hanchanCount } : {}) };
   };
@@ -208,6 +253,7 @@ export function removeTable(d: CanvasDraft, id: string): CanvasDraft {
     if (t.to === id) t.to = null;
     if (t.loserTo === id) delete t.loserTo;
   }
+  for (const t of next.tables) tidyMoreTo(t, new Set(next.tables.map((x) => x.id)));
   return next;
 }
 
@@ -267,6 +313,7 @@ export function connect(d: CanvasDraft, fromId: string, toId: string): CanvasDra
     current = current.to === null ? undefined : byId.get(current.to);
   }
   from.to = toId;
+  for (const t of next.tables) tidyMoreTo(t, new Set(next.tables.map((x) => x.id)));
   // 付け替えで準決勝でなくなったら、敗者の矢印も外す（黙って残すと確定時にだけエラーになる）
   if (from.loserTo != null && (byId.get(toId)!.to !== null || from.loserTo === toId)) delete from.loserTo;
   return next;
@@ -277,6 +324,7 @@ export function disconnect(d: CanvasDraft, fromId: string): CanvasDraft {
   const table = next.tables.find((t) => t.id === fromId);
   if (table) {
     table.to = null;
+    delete table.moreTo; // 1本目の矢印が無い卓に追加の行き先は付けられない
     delete table.loserTo; // 勝者の矢印が無い卓から敗者の矢印は引けない
   }
   return next;
@@ -299,6 +347,28 @@ export function disconnectLoser(d: CanvasDraft, fromId: string): CanvasDraft {
   const next = clone(d);
   const table = next.tables.find((t) => t.id === fromId);
   if (table) delete table.loserTo;
+  return next;
+}
+
+/** 追加の矢印を整える: 1本目が無い・相手の卓が無い・自分自身・1本目や他の矢印と同じ卓・人数が不正なものを外し、2本までにする。 */
+function tidyMoreTo(table: MahjongCsCanvasTable, ids: Set<string>): void {
+  if (!table.moreTo) return;
+  const seen = new Set([table.id, table.to ?? ""]);
+  const kept = table.to === null ? [] : table.moreTo.filter((a) => {
+    if (seen.has(a.to) || !ids.has(a.to) || !Number.isInteger(a.count) || a.count < 1 || a.count > 2) return false;
+    seen.add(a.to);
+    return true;
+  }).slice(0, MORE_TO_MAX).map((a) => ({ to: a.to, count: a.count }));
+  if (kept.length > 0) table.moreTo = kept; else delete table.moreTo;
+}
+
+/** 追加の矢印（着順ごとの行き先）をまとめて入れ替える。不正なものは外す。合計人数と段の向きは確定時に canvasToRounds が検証する。 */
+export function setMoreTo(d: CanvasDraft, id: string, moreTo: { to: string; count: number }[]): CanvasDraft {
+  const next = clone(d);
+  const table = next.tables.find((t) => t.id === id);
+  if (!table) return next;
+  table.moreTo = moreTo;
+  tidyMoreTo(table, new Set(next.tables.map((t) => t.id)));
   return next;
 }
 

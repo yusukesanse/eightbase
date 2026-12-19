@@ -135,3 +135,17 @@ test("利用者向けデータ: 新しく確定した麻雀の対局は place �
   const oldDto = toPublicCs({ ...stored(db), rounds: old }, "a", MAHJONG_CS_RULES);
   expect(oldDto.rounds.map((r) => r.matches.map((m) => m.place))).toEqual([[{ table: "A", turn: 1 }, { table: "B", turn: 1 }], [{ table: "A", turn: 1 }]]);
 });
+
+test("追加の矢印（moreTo）は下書きに保存する（黙って消さない）。形が不正・麻雀以外は 400", async () => {
+  const db = seed();
+  const more = [{ to: "f", count: 1 }];
+  // p0 の1本目を別の卓へ向け、決勝へは追加の矢印で入る形（確定できるかは問わない。下書きは形だけ確かめる）
+  expect((await save(canvas({ to: "p1", moreTo: [{ ...more[0], extra: 1 }] }))).status).toBe(200);
+  expect(stored(db).bracket!.canvas!.tables[0].moreTo).toEqual(more);
+  expect(stored(db).bracket!.canvas!.tables[1]).not.toHaveProperty("moreTo");
+  for (const bad of [[{ to: "f", count: 0 }], [{ to: "f", count: 3 }], [{ to: 1, count: 1 }], "f", [more[0], more[0], more[0]]]) {
+    expect((await save(canvas({ moreTo: bad }))).status).toBe(400);
+  }
+  seed("pokerCsEvents");
+  expect((await POKER_PATCH(body({ action: "saveBracket", seedUserIds: [], canvas: canvas({ moreTo: more }) }), ctx())).status).toBe(400);
+});

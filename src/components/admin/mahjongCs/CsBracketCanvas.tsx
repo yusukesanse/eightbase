@@ -5,7 +5,7 @@ import type { ReactNode, PointerEvent as ReactPointerEvent } from "react";
 import {
   addTable, nextTablePosition, tableLabels, connect, disconnect, incomingCount, moveTable, openSeats,
   removeTable, removePlayer, setTableAdvance, renameTable, classifyWheel, connectLoser, disconnectLoser,
-  setTableHanchan,
+  setTableHanchan, setMoreTo, arrowsOf, totalAdvance, MORE_TO_MAX,
 } from "@/lib/mahjongCsCanvas";
 import type { CanvasDraft } from "@/lib/mahjongCsCanvas";
 import type { MahjongCsEntrant } from "@/types/mahjong";
@@ -39,6 +39,9 @@ const SEAT_LIST_H = 208;
 const seatListHeight = (maxSeats: number) => (maxSeats > 6 ? maxSeats * 48 - 4 : SEAT_LIST_H);
 /** 卓カードの高さ。席の一覧を伸ばしたぶんだけ伸ばす（6席までは 420px のまま）。 */
 export const cardHeight = (maxSeats: number) => CARD_H + seatListHeight(maxSeats) - SEAT_LIST_H;
+const moreKey = (id: string, index: number) => `more:${id}:${index}`;
+/** 追加の矢印の付け根（1本目＝中央の左へ、順にずらす） */
+const moreX = (index: number) => CARD_W / 2 - 36 * (index + 1);
 const clampZoom = (z: number) => Math.min(1.6, Math.max(0.2, z));
 const translate = (p: Point) => `translate(${p.x}px, ${p.y}px)`;
 function curve(from: Point, to: Point): string {
@@ -79,6 +82,8 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
   const name = (id: string) => names.get(id) ?? "卓";
   // 半荘の回数の欄は麻雀だけ（どの台を使うかは当日に主催者が指示するので、台の欄は無い）
   const hanchanRow = r.game === "mahjong";
+  // 着順ごとに行き先を分ける欄も麻雀だけ
+  const moreRow = r.game === "mahjong";
   // 通過人数の上限は「その卓に入る人数」（置いた人数＋矢印で入る人数）から。確定できる最少人数（minSeats）を下限にするので、
   // 人を置く前でも上限が0にならず、麻雀（4人卓・上限3）は人数に関係なく今までどおり3。
   const advanceLimit = (table: CanvasDraft["tables"][number]) =>
@@ -129,6 +134,10 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
           arrows.current.get(table.id)?.setAttribute("d", d);
           arrowHits.current.get(table.id)?.setAttribute("d", d);
         }
+        (table.to ? table.moreTo ?? [] : []).forEach((more, index) => {
+          if (tables.some((t) => t.id === more.to)) arrows.current.get(moreKey(table.id, index))
+            ?.setAttribute("d", arrowPath(position(table.id, active), position(more.to, active), moreX(index), latest.current.cardH));
+        });
         if (table.loserTo && tables.some((t) => t.id === table.loserTo)) {
           const d = arrowPath(position(table.id, active), position(table.loserTo, active), LOSER_X, latest.current.cardH);
           arrows.current.get(loserKey(table.id))?.setAttribute("d", d);
@@ -375,6 +384,14 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
                   }
                 }} /></g>;
             })}
+            {/* 追加の矢印（着順ごとの行き先）。付け外しは卓カードの「行き先」の欄で行う */}
+            {draft.tables.flatMap((table) => (table.to ? table.moreTo ?? [] : []).map((more, index) => {
+              const target = draft.tables.find((t) => t.id === more.to);
+              const key = moreKey(table.id, index);
+              return target && <path key={key} ref={(node) => { if (node) arrows.current.set(key, node); else arrows.current.delete(key); }}
+                d={arrowPath(table, target, moreX(index), cardH)} fill="none" stroke="var(--eb-green, #059669)" strokeWidth={3}
+                markerEnd={`url(#${markerId})`} style={{ pointerEvents: "none" }} />;
+            }))}
             {r.loserArrow && <defs><marker id={`${markerId}-loser`} viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b" />
             </marker></defs>}
@@ -476,12 +493,45 @@ export default function CsBracketCanvas({ draft, entrantsById, editable, onChang
                   <div key={label}><dt className="text-[10px] text-slate-500">{label}</dt><dd aria-label={String(label)} className="mt-1 font-bold">{count}</dd></div>)}
               </dl>
               <div data-seat-list className="space-y-1 overflow-y-auto" style={{ maxHeight: seatListHeight(r.maxSeats) }}>
-                {draft.tables.filter(source => source.to === table.id)
-                  .sort((a, b) => a.x - b.x || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-                  .flatMap(source => Array.from({ length: source.advanceCount }, (_, index) =>
-                    <div data-seat-row key={`${source.id}:${index}`} className="flex h-11 items-center rounded border bg-emerald-50 px-2">
-                      {names.get(source.id)} {r.report === "winner" ? "勝者" : `${index + 1}位`}
-                    </div>))}
+                {moreRow && table.to !== null && (() => {
+                  // 着順ごとに行き先を分ける（麻雀だけ）。1本目は上の矢印、ここは2本目・3本目。席の一覧の中に置いてカードの高さを変えない
+                  const arrows = arrowsOf(table);
+                  const more = table.moreTo ?? [];
+                  const rank = (a: { from: number; count: number }) => (a.count > 1 ? `${a.from}〜${a.from + a.count - 1}位` : `${a.from}位`);
+                  const taken = new Set([table.id, table.to, ...more.map(a => a.to)]);
+                  const free = draft.tables.filter(t => !taken.has(t.id));
+                  if (!editable && more.length === 0) return null;
+                  return <div className="space-y-1 rounded border border-emerald-200 bg-emerald-50/60 p-1" onClick={event => event.stopPropagation()}>
+                    <p>{rank(arrows[0])} → {name(table.to)}</p>
+                    {more.map((a, index) => <div key={index} className="flex items-center gap-1">
+                      <span className="shrink-0">{rank(arrows[index + 1])} →</span>
+                      {editable ? <>
+                        <select aria-label={`${name(table.id)}の行き先${index + 2}`} className="h-6 min-w-0 flex-1 rounded border bg-white"
+                          value={a.to} onPointerDown={event => event.stopPropagation()}
+                          onChange={event => onChange(setMoreTo(draft, table.id, more.map((m, i) => (i === index ? { ...m, to: event.currentTarget.value } : m))))}>
+                          {[...draft.tables.filter(t => t.id === a.to), ...free].map(t => <option key={t.id} value={t.id}>{name(t.id)}</option>)}
+                        </select>
+                        <select aria-label={`${name(table.id)}の行き先${index + 2}の人数`} className="h-6 shrink-0 rounded border bg-white"
+                          value={a.count} onPointerDown={event => event.stopPropagation()}
+                          onChange={event => onChange(setMoreTo(draft, table.id, more.map((m, i) => (i === index ? { ...m, count: Number(event.currentTarget.value) } : m))))}>
+                          {[1, 2].map(n => <option key={n} value={n}>{n}名</option>)}
+                        </select>
+                        <button type="button" className="h-6 w-5 shrink-0 text-red-700" aria-label={`${name(table.id)}の行き先${index + 2}を消す`}
+                          onClick={() => onChange(setMoreTo(draft, table.id, more.filter((_, i) => i !== index)))}>×</button>
+                      </> : <span>{name(a.to)}</span>}
+                    </div>)}
+                    {editable && more.length < MORE_TO_MAX && totalAdvance(table) < 3 && free.length > 0 && <button type="button"
+                      className="h-6 w-full rounded border border-dashed bg-white"
+                      onClick={() => onChange(setMoreTo(draft, table.id, [...more, { to: free[0].id, count: 1 }]))}>＋行き先を追加</button>}
+                    {totalAdvance(table) > 3 && <p className="text-red-700">勝ち抜けは合計3名までです</p>}
+                  </div>;
+                })()}
+                {draft.tables.slice().sort((a, b) => a.x - b.x || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+                  .flatMap(source => arrowsOf(source).filter(arrow => arrow.to === table.id)
+                    .flatMap(arrow => Array.from({ length: arrow.count }, (_, index) =>
+                      <div data-seat-row key={`${source.id}:${arrow.from + index}`} className="flex h-11 items-center rounded border bg-emerald-50 px-2">
+                        {names.get(source.id)} {r.report === "winner" ? "勝者" : `${arrow.from + index}位`}
+                      </div>)))}
                 {draft.tables.filter(source => source.loserTo === table.id)
                   .sort((a, b) => a.x - b.x || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
                   .map(source => <div data-seat-row key={`loser:${source.id}`} className="flex h-11 items-center rounded border border-dashed bg-slate-50 px-2">

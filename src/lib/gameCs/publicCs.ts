@@ -129,7 +129,7 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
         // 承認できる人は、申請の値を入れた結果で外れる人（いなければ欠席でなかった同卓者）。申告ルートと同じ判定（redoApprovers）
         const pending = manual && m.status === "completed" && m.redoRequest && meIn
           && !absenteeRedoBlocked(event, event.rounds, m.matchId) ? m.redoRequest : null;
-        const approvers = pending ? redoApprovers({ rules, isFinal: r.type === "final", advance: m.advanceCount ?? r.advanceCount }, m, pending) : null;
+        const approvers = pending ? redoApprovers({ rules, isFinal: r.type === "final", advance: m.advanceCount ?? r.advanceCount, splits: m.advanceCuts }, m, pending) : null;
         const request = pending && (pending.lineUserId === userId || (approvers && "ids" in approvers && approvers.ids.includes(userId))) ? pending : null;
         const nameIn = (id: string | undefined) => m.players.find((p) => p.lineUserId === id)?.displayName ?? "";
         // ダーツの3ゲームの卓: 同点は値を出さず、卓の誰かが上になる人を選ぶ（自分の番・相手の未提出という考えが無い）
@@ -151,6 +151,11 @@ export function toPublicCs(event: MahjongCsEvent & { demoDummy?: boolean }, user
               // 3ゲームの卓の同点の決着（1・0）は点数ではないので出さない
               values: m.status === "completed" && rules.game !== "mahjong" && !winner && !threeGames ? p.tiebreakPoints?.filter((v) => v != null) : undefined })),
           ...(typeof m.advanceCount === "number" ? { advanceCount: m.advanceCount } : {}),
+          // 行き先が複数ある卓だけ: 着順ごとの行き先（卓名）。札は確定後も fromMatchId と place を持つので、確定後も引ける
+          ...(m.advanceCuts?.length ? { advanceTo: event.rounds.flatMap((x) => x.matches).flatMap((target) => {
+            const places = (target.seats ?? []).flatMap((seat) => (seat?.kind === "ticket" && seat.fromMatchId === m.matchId ? [seat.place] : []));
+            return places.length > 0 ? [{ from: Math.min(...places), to: Math.max(...places), label: target.label }] : [];
+          }).sort((a, b) => a.from - b.from) } : {}),
           // どの卓で何回目か（麻雀だけ。これが入る前に確定したCSは null）。他種目の応答にはキーを足さない
           ...(rules.physicalTables ? { place: m.place ?? null } : {}),
           pendingSeats: (m.seats ?? []).flatMap((seat) =>

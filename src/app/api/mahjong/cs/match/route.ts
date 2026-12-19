@@ -163,7 +163,7 @@ export async function PATCH(req: NextRequest) {
           return { status: 400 as const, error: "点数は100点単位の整数で入力してください" };
         }
         const out = applyRedo(event, rounds, match, userId, redo, body?.points !== undefined ? { points } : {}, body?.requestedAt, now,
-          { rules: MAHJONG_CS_RULES, isFinal: roundIdx === rounds.length - 1, advance: match.advanceCount ?? round.advanceCount });
+          { rules: MAHJONG_CS_RULES, isFinal: roundIdx === rounds.length - 1, advance: match.advanceCount ?? round.advanceCount, splits: match.advanceCuts });
         if (out.status !== 200) return out;
         redoRequest = out.request;
         if (!out.approved) {
